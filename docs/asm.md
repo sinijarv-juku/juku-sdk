@@ -103,7 +103,7 @@ greeting:
   | `include 'file' [as name] [(name, ...)]`, `incbin 'file'` | see below |
   | `assert expr[, 'message']` | |
   | `code`, `const`, `data`, `bss` | go on in that section (below) |
-  | `segment name[, kind]`, `segment ~` | go on in that segment (below) |
+  | `seg name[, kind]`, `seg ~` | go on in that segment (below) |
   | `relocs name` | what to change to move a segment (below) |
 
 - A name can be used above its definition, whatever it depends on. Of a
@@ -221,7 +221,7 @@ moved_end:
         bss
 place:  ds 2
 
-        segment resident, reloc ; moved by bytes when the program runs
+        seg resident, reloc     ; moved by bytes when the program runs
         jmp answer
 .next:  jmp 0                   ; resident.next, set above: an absolute
 answer: mov a, c                ; address
@@ -234,18 +234,18 @@ answer: mov a, c                ; address
         bss                     ; resident's own: moved with it
 count:  ds 1
 
-        segment ~               ; back to the program's own
+        seg ~                   ; back to the program's own
         ...
 ```
 
 - The program itself is a segment, `~`. `code`, `const`, `data` and `bss`
   go on in that section of the segment the source is in.
-- `segment name, kind` goes on in the segment `name`, in the section where
+- `seg name, kind` goes on in the segment `name`, in the section where
   it was left, `code` at first; a name not used before makes a segment.
-  `segment ~` goes back to the program's own; `segment` with no name is
+  `seg ~` goes back to the program's own; `seg` with no name is
   an error, and so is a label on the line. The kind, `at address`,
   `reloc` or `reloc page` (below), is given on one of the segment's
-  `segment` lines, anywhere in the program: none, or a second one, is an
+  `seg` lines, anywhere in the program: none, or a second one, is an
   error.
 - After an `include`, the includer goes on in the segment and section it
   was in, as it does with sections.
@@ -261,7 +261,7 @@ count:  ds 1
   where its bytes are in the image: the same as `start()`, but for a
   segment `at` an address.
 - `~` stands for the program's own segment where a segment's name can
-  stand: `segment ~`, `start(~)`, `end(~)` and `size(~)`, which take in
+  stand: `seg ~`, `start(~)`, `end(~)` and `size(~)`, which take in
   its four sections, as a segment's name does (`assert end(~) <= 0a400h`).
   Its sections keep their names, `start(bss)` and `size(code)`, and there
   is no `~.bss`: it would read as `~` (NOT) of a local label `.bss`.
@@ -273,14 +273,14 @@ count:  ds 1
   is an error too: `start(resident)` is where it starts.
 - Labels are named as anywhere else, whichever segment they are in:
   `count` above is `count`, not `resident.count`.
-- A `segment` line ends the scope of local labels. A local label after it,
+- A `seg` line ends the scope of local labels. A local label after it,
   before the next label, is under the segment's name: `.next` above is
-  `resident.next`. After `segment ~`, such a label is an error: `~` is
+  `resident.next`. After `seg ~`, such a label is an error: `~` is
   not a name that labels can be under. `@-` and `@+` do not reach
-  across a `segment` line, as they do not across a label.
-- In an included file, a `segment` line ends the scope in that file only:
+  across a `seg` line, as they do not across a label.
+- In an included file, a `seg` line ends the scope in that file only:
   after the `include`, the includer goes on in its own scope.
-- A `segment` line in the body of a macro, a `rept` or a `for` is an
+- A `seg` line in the body of a macro, a `rept` or a `for` is an
   error, wherever the body is used: switching segments is written where it
   can be seen, and a macro cannot end its caller's scope. In an `if` it is
   allowed, to choose a segment or its kind for a build.
@@ -295,14 +295,14 @@ boot:   lxi h, load(loader)     ; the loader's bytes copied to 100h
         call copy
         jmp read_dir
 
-        segment loader, at 100h
+        seg loader, at 100h
 read_dir:
         lxi sp, 100h            ; at 1xxh, not CAxxh
         ...
         include 'disk.asm'      ; it can go on in loader too
 ```
 
-- `segment name, at address` runs at `address`, which is known when the
+- `seg name, at address` runs at `address`, which is known when the
   program is assembled: its `code` starts there, and its `const`, `data`
   and `bss` follow it. The address can be a label's, above or below. Its
   bytes are laid out with the other segments'; the program copies them
@@ -319,7 +319,7 @@ read_dir:
 
 ### Moved when it runs
 
-- `segment name, reloc` is a segment a program can move to any address
+- `seg name, reloc` is a segment a program can move to any address
   when it runs. It is assembled where it is in the image, with its `bss`
   after its `data`: memory only, where the next segment's bytes or the
   program's `bss` can be until it is moved.
@@ -357,7 +357,7 @@ read_dir:
 - It takes no `align` or `samepage`, which a move by any number of bytes
   would undo, and no `org`.
 
-**By whole pages.** `segment name, reloc page` is moved by a whole number
+**By whole pages.** `seg name, reloc page` is moved by a whole number
 of pages, as CP/M 3 moves a PRL file or an RSX. Its low bytes then stay as
 they are, and only the high bytes of its addresses change:
 
@@ -370,7 +370,7 @@ they are, and only the high bytes of its addresses change:
         dw size(prl.bss)        ; the memory it needs past its code
         ds 100h - $
 
-        segment prl, reloc page
+        seg prl, reloc page
         org 100h
         lxi h, table
         mvi a, high(buffer)     ; allowed: moved with its page
@@ -382,7 +382,7 @@ table:  db 1, 2, 3
         bss
 buffer: ds 128                  ; not in the file: the header's bytes 4-5
 
-        segment ~
+        seg ~
         const
         org end(prl.data)       ; right after the code, where prl's bss
         relocs prl              ; would be: a bit for each byte of it

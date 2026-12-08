@@ -1,4 +1,4 @@
-//! SEGMENT: parts of a program, each with its own sections, that run at an
+//! SEG: parts of a program, each with its own sections, that run at an
 //! address of their own or are moved when the program runs; and RELOCS,
 //! what to change to move one.
 
@@ -30,7 +30,7 @@ impl SegKind {
         matches!(self, SegKind::Reloc | SegKind::Page)
     }
 
-    /// As SEGMENT and the debug information write it.
+    /// As SEG and the debug information write it.
     pub fn text(self) -> &'static str {
         match self {
             SegKind::Own => OWN,
@@ -97,7 +97,7 @@ pub(crate) struct Seg {
     /// Its kind and layout in the pass before, if it had it.
     planned: Option<SegKind>,
     laid: Option<[(i64, i64); 4]>,
-    /// Its kind as a SEGMENT line in this pass gives it.
+    /// Its kind as a SEG line in this pass gives it.
     given: Option<SegKind>,
     /// When the source first names it in this pass, which orders the
     /// image, and that line.
@@ -225,7 +225,7 @@ impl Assembler {
         if self.last_pass
             && let Some(seg) = self.segs.iter().find(|s| s.first.is_some() && s.given.is_none())
         {
-            let e = Error::new(format!("segment {} has no kind: at address, reloc or reloc page, on one of its SEGMENT lines", seg.name));
+            let e = Error::new(format!("segment {} has no kind: at address, reloc or reloc page, on one of its SEG lines", seg.name));
             let line = seg.first.as_ref().and_then(|f| f.1.as_ref());
             return Err(match line {
                 Some(line) => e.at(line),
@@ -256,20 +256,20 @@ impl Assembler {
         self.here = self.segs[segment].heres[self.section];
     }
 
-    /// SEGMENT `operands`, on the line `raw`: `name[, kind]`, or `~` for the
+    /// SEG `operands`, on the line `raw`: `name[, kind]`, or `~` for the
     /// program's own.
     pub(super) fn segment_line(&mut self, operands: &str, raw: &str) -> Result<()> {
         if self.depth > 0 || self.loops > 0 {
-            return Err(Error::new("SEGMENT in a macro, a REPT or a FOR: switch segments where the source shows it"));
+            return Err(Error::new("SEG in a macro, a REPT or a FOR: switch segments where the source shows it"));
         }
         if self.same.is_some() {
-            return Err(Error::new("SEGMENT inside SAMEPAGE: the block is in one section"));
+            return Err(Error::new("SEG inside SAMEPAGE: the block is in one section"));
         }
         let (name, kind) = match split_operands(operands)[..] {
             [name] => (name, None),
             [name, kind] => (name, Some(kind)),
-            [] => return Err(Error::new("SEGMENT takes a name, or ~ for the program's own")),
-            _ => return Err(Error::new("SEGMENT takes a name and a kind")),
+            [] => return Err(Error::new("SEG takes a name, or ~ for the program's own")),
+            _ => return Err(Error::new("SEG takes a name and a kind")),
         };
         self.scopes += 1;
         self.scope_id = self.scopes;
@@ -307,7 +307,7 @@ impl Assembler {
         };
         if let Some(kind) = kind {
             if self.segs[i].given.is_some() {
-                return Err(Error::new(format!("{full}'s kind given twice: give it on one of its SEGMENT lines only")));
+                return Err(Error::new(format!("{full}'s kind given twice: give it on one of its SEG lines only")));
             }
             self.segs[i].given = Some(kind);
             self.note_definition(&full, NameKind::Segment);
@@ -326,7 +326,7 @@ impl Assembler {
         Ok(())
     }
 
-    /// A segment's kind as SEGMENT writes it: `at address`, `reloc` or
+    /// A segment's kind as SEG writes it: `at address`, `reloc` or
     /// `reloc page`.
     fn segment_kind(&mut self, text: &str) -> Result<SegKind> {
         let words: Vec<String> = text.split_whitespace().map(str::to_uppercase).collect();

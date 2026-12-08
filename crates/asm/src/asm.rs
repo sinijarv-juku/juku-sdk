@@ -1071,7 +1071,7 @@ impl Assembler {
             return Err(Error::new(format!("not a name: {label}")));
         }
         if label.starts_with('.') && !label.starts_with("..") && self.scope == OWN {
-            return Err(Error::new(format!("{label} has no label to be under: after SEGMENT ~, put one above it")));
+            return Err(Error::new(format!("{label} has no label to be under: after SEG ~, put one above it")));
         }
         if !label.starts_with('.') {
             self.scope = label.to_string();
@@ -1215,9 +1215,9 @@ impl Assembler {
             return if mnemonic == "SAMEPAGE" { self.same_page(raw) } else { self.end_same_page(raw) };
         }
 
-        if mnemonic == "SEGMENT" {
+        if mnemonic == "SEG" {
             if label.is_some() || anonymous.is_some() {
-                return Err(Error::new("SEGMENT takes no label: put it on the line after it"));
+                return Err(Error::new("SEG takes no label: put it on the line after it"));
             }
             return self.segment_line(operands, raw);
         }
@@ -1545,7 +1545,7 @@ fn unquote(text: &str) -> Result<&str> {
 /// The directives, which a macro cannot be named.
 const DIRECTIVES: [&str; 30] = [
     "ORG", "EQU", "DB", "DW", "DS", "ALIGN", "REPT", "FOR", "MACRO", "ENDM", "IF", "ELSEIF", "ELSE", "ENDIF", "INCLUDE", "INCBIN",
-    "ASSERT", "CODE", "CONST", "DATA", "BSS", "OPT", "SET", "STRUCT", "UNION", "ENDS", "SAMEPAGE", "ENDSAMEPAGE", "SEGMENT", "RELOCS",
+    "ASSERT", "CODE", "CONST", "DATA", "BSS", "OPT", "SET", "STRUCT", "UNION", "ENDS", "SAMEPAGE", "ENDSAMEPAGE", "SEG", "RELOCS",
 ];
 
 /// The REPT, FOR or MACRO that line `text` opens, if it opens one.

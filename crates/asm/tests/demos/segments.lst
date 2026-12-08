@@ -109,7 +109,7 @@ CA15  B1               4          ora c
 CA16  C2 0F CA        10          jnz copy
 CA19  C9              10          ret
                           
-0100                              segment loader, at 100h
+0100                              seg loader, at 100h
 0100  31 00 01        10  .run:   lxi sp, 100h
 0103  2A 06 00        16          lhld 6                  ; the driver goes below the lowest module
 0106  22 73 CA        16          shld driver.next+1
@@ -160,7 +160,7 @@ CA19  C9              10          ret
 0155                              bss
 0155                      place:  ds 2
                           
-CA6F                              segment driver, reloc   ; moved by bytes when the program runs
+CA6F                              seg driver, reloc       ; moved by bytes when the program runs
 CA6F  C3 75 CA        10          jmp answer
 CA72  C3 00 00        10  .next:  jmp 0                   ; set by the loader: an absolute address
 CA75  79               5  answer: mov a, c

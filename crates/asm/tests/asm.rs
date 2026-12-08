@@ -106,7 +106,7 @@ fn segment_by_pages() {
         dw size(prl.bss)
         ds 100h - $
 
-        segment prl, reloc page
+        seg prl, reloc page
         org 100h
         lxi h, table            ; 102h: a high byte
         mvi a, high(buffer)     ; 104h
@@ -118,7 +118,7 @@ table:  db 1, 2, 3
         bss
 buffer: ds 128
 
-        segment ~
+        seg ~
         const
         org end(prl.data)
         relocs prl
@@ -141,23 +141,23 @@ fn segment_lines() {
                 "        org 100h
 main:   jmp ov.go
 @:      nop
-        segment ov
+        seg ov
 .go:    jnz @+                  ; ov.go, and the @: below
 @:      lxi h, msg
         include 'lib.asm'
         nop                     ; still in ov's code
-        segment ~
+        seg ~
         data
         if 1
-        segment ov, at 8000h
+        seg ov, at 8000h
         endif
         const                   ; ov's const
 msg:    db 'x'
-        segment ~
+        seg ~
         db 1                    ; the program's data
 ",
             ),
-            ("lib.asm", "        segment ~\n        const\nlib_s:  db 'y'\n"),
+            ("lib.asm", "        seg ~\n        const\nlib_s:  db 'y'\n"),
         ],
     );
     let p = assemble(&dir.join("p.asm")).unwrap();
@@ -180,7 +180,7 @@ msg:    db 'x'
     assert_eq!(index.definitions.iter().find(|d| d.name == "ov").unwrap().value, Some(0x8000));
     assert_eq!(used(&index, "ov", "p.asm"), [4]);
 
-    let e = error("segment_anon", "        segment s, reloc\n@:      nop\n        segment ~\n        jmp @-\n");
+    let e = error("segment_anon", "        seg s, reloc\n@:      nop\n        seg ~\n        jmp @-\n");
     assert_eq!(e, "p.asm:4: @-: not that many anonymous labels before it in its scope\n          jmp @-");
 }
 
@@ -188,8 +188,8 @@ msg:    db 'x'
 fn segment_errors() {
     let e = |test: &str, source: &str| error(test, source);
     let line = |e: String| e.lines().next().unwrap().to_string();
-    let r = "        segment r, reloc\n";
-    let p = "        segment r, reloc page\n";
+    let r = "        seg r, reloc\n";
+    let p = "        seg r, reloc page\n";
     let cases = [
         (format!("{r}x:      mvi a, x\n"), "p.asm:2: an address in r in a byte: relocs r cannot say how to move it"),
         (format!("{r}x:      dw x * 2\n"), "p.asm:2: an address in r used otherwise than adding a number to it: relocs r cannot say how to move it"),
@@ -201,22 +201,22 @@ fn segment_errors() {
         (format!("{r}        align 4\n"), "p.asm:2: ALIGN in segment r, which is moved by bytes: a move would undo it"),
         (format!("{r}        samepage\n        endsamepage\n"), "p.asm:2: SAMEPAGE in segment r, which is moved by bytes: a move would undo it"),
         (format!("{p}        align 3\n"), "p.asm:2: ALIGN 3 in segment r, which is moved by pages: a move keeps only an alignment that divides 256"),
-        ("        segment r, at 100h\n        org 5\n".to_string(), "p.asm:2: ORG in segment r: AT says where it runs"),
-        ("        nop\n        segment r\n".to_string(), "p.asm:2: segment r has no kind: at address, reloc or reloc page, on one of its SEGMENT lines"),
-        (format!("{r}{r}"), "p.asm:2: r's kind given twice: give it on one of its SEGMENT lines only"),
+        ("        seg r, at 100h\n        org 5\n".to_string(), "p.asm:2: ORG in segment r: AT says where it runs"),
+        ("        nop\n        seg r\n".to_string(), "p.asm:2: segment r has no kind: at address, reloc or reloc page, on one of its SEG lines"),
+        (format!("{r}{r}"), "p.asm:2: r's kind given twice: give it on one of its SEG lines only"),
         (format!("r:      nop\n{r}"), "p.asm:2: r defined twice"),
         (format!("{r}r:      nop\n"), "p.asm:2: r defined twice"),
         (format!("{r}r       struct\n        ends\n"), "p.asm:2: r defined twice"),
         (format!("{r}r       macro\n        endm\n"), "p.asm:2: r defined twice"),
-        ("        segment ~\n.x:     nop\n".to_string(), "p.asm:2: .x has no label to be under: after SEGMENT ~, put one above it"),
-        ("        segment ~, reloc\n".to_string(), "p.asm:1: ~ is the program's own segment: it takes no kind"),
-        ("        segment\n".to_string(), "p.asm:1: SEGMENT takes a name, or ~ for the program's own"),
-        ("        segment code, reloc\n".to_string(), "p.asm:1: code is a section's name, not a segment's"),
-        ("        segment r, frob\n".to_string(), "p.asm:1: a segment's kind is at address, reloc or reloc page, not frob"),
-        (format!("x:{r}"), "p.asm:1: SEGMENT takes no label: put it on the line after it"),
-        (format!("        rept 1\n{r}        endm\n"), "p.asm:2: SEGMENT in a macro, a REPT or a FOR: switch segments where the source shows it"),
+        ("        seg ~\n.x:     nop\n".to_string(), "p.asm:2: .x has no label to be under: after SEG ~, put one above it"),
+        ("        seg ~, reloc\n".to_string(), "p.asm:1: ~ is the program's own segment: it takes no kind"),
+        ("        seg\n".to_string(), "p.asm:1: SEG takes a name, or ~ for the program's own"),
+        ("        seg code, reloc\n".to_string(), "p.asm:1: code is a section's name, not a segment's"),
+        ("        seg r, frob\n".to_string(), "p.asm:1: a segment's kind is at address, reloc or reloc page, not frob"),
+        (format!("x:{r}"), "p.asm:1: SEG takes no label: put it on the line after it"),
+        (format!("        rept 1\n{r}        endm\n"), "p.asm:2: SEG in a macro, a REPT or a FOR: switch segments where the source shows it"),
         (format!("{r}        relocs r\n"), "p.asm:2: relocs r in r itself: the table goes in another segment"),
-        ("        segment r, at 0\n        segment ~\n        relocs r\n".to_string(), "p.asm:3: r is not moved: relocs takes a segment that is reloc or reloc page"),
+        ("        seg r, at 0\n        seg ~\n        relocs r\n".to_string(), "p.asm:3: r is not moved: relocs takes a segment that is reloc or reloc page"),
         ("        nop\n        relocs ~\n".to_string(), "p.asm:2: relocs takes a segment that is moved: ~"),
         (format!("{r}x:      nop\npt      struct\na       dw x\n        ends\n"), "p.asm:4: a struct's own value cannot be an address in a segment that is moved: give it where the struct is laid out"),
         (format!("        nop\n        dw r\n{r}"), "p.asm:2: r is a segment, not a number: start(r) is where it starts"),

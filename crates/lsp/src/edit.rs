@@ -20,7 +20,7 @@ pub const REQUEST_FAILED: i64 = -32803;
 /// The directives, as source writes them.
 const DIRECTIVES: [&str; 30] = [
     "org", "equ", "set", "db", "dw", "ds", "align", "rept", "for", "macro", "endm", "if", "elseif", "else", "endif", "include", "incbin",
-    "assert", "code", "const", "data", "bss", "opt", "struct", "union", "ends", "samepage", "endsamepage", "segment", "relocs",
+    "assert", "code", "const", "data", "bss", "opt", "struct", "union", "ends", "samepage", "endsamepage", "seg", "relocs",
 ];
 /// The functions an operand can call.
 const FUNCTIONS: [&str; 17] = [

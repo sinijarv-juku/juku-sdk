@@ -58,7 +58,7 @@ changed is assembled again before a question about it is answered.
 
 - **Go to definition** goes to the line that defines the name: a label,
   an `equ` or `set` (each `set` of it), a macro, a struct or union, a
-  field, or a segment (the `segment` line that gives its kind). A name from one of the SDK's built-in include files goes to that
+  field, or a segment (the `seg` line that gives its kind). A name from one of the SDK's built-in include files goes to that
   file, written out read-only to `juku-sdk-VERSION` in the system's
   temporary folder.
 - **Find references** lists the words that use the name, in every file of

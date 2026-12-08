@@ -76,8 +76,8 @@
         "directive": {
             "patterns": [
                 {
-                    "comment": "SEGMENT name, kind: the kind (AT, RELOC, RELOC PAGE) after the name only.",
-                    "match": "(?i)\\b(SEGMENT)\\s+([A-Za-z_?@][\\w?@]*)\\s*,\\s*(AT|RELOC(?:\\s+PAGE)?)\\b",
+                    "comment": "SEG name, kind: the kind (AT, RELOC, RELOC PAGE) after the name only.",
+                    "match": "(?i)\\b(SEG)\\s+([A-Za-z_?@][\\w?@]*)\\s*,\\s*(AT|RELOC(?:\\s+PAGE)?)\\b",
                     "captures": {
                         "1": {
                             "name": "keyword.control.directive.juku-asm"
@@ -92,7 +92,7 @@
                 },
                 {
                     "name": "keyword.control.directive.juku-asm",
-                    "match": "(?i)\\b(?:ORG|EQU|SET|DB|DW|DS|ALIGN|REPT|FOR|MACRO|ENDM|IF|ELSEIF|ELSE|ENDIF|INCLUDE|INCBIN|ASSERT|CODE|CONST|DATA|BSS|OPT|STRUCT|UNION|ENDS|SAMEPAGE|ENDSAMEPAGE|SEGMENT|RELOCS)\\b"
+                    "match": "(?i)\\b(?:ORG|EQU|SET|DB|DW|DS|ALIGN|REPT|FOR|MACRO|ENDM|IF|ELSEIF|ELSE|ENDIF|INCLUDE|INCBIN|ASSERT|CODE|CONST|DATA|BSS|OPT|STRUCT|UNION|ENDS|SAMEPAGE|ENDSAMEPAGE|SEG|RELOCS)\\b"
                 },
                 {
                     "comment": "INCLUDE 'file' AS name: AS after the file name only.",

@@ -21,7 +21,7 @@ copy:   mov a, m
         jnz copy
         ret
 
-        segment loader, at 100h
+        seg loader, at 100h
 .run:   lxi sp, 100h
         lhld 6                  ; the driver goes below the lowest module
         shld driver.next+1
@@ -72,7 +72,7 @@ moved_end:
         bss
 place:  ds 2
 
-        segment driver, reloc   ; moved by bytes when the program runs
+        seg driver, reloc       ; moved by bytes when the program runs
         jmp answer
 .next:  jmp 0                   ; set by the loader: an absolute address
 answer: mov a, c

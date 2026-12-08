@@ -37,10 +37,10 @@
 //!                              DS with no fill, ALIGN and structs, and
 //!                              reserves memory that is not part of the
 //!                              output file)
-//!         SEGMENT name[, AT address | RELOC | RELOC PAGE]
+//!         SEG name[, AT address | RELOC | RELOC PAGE]
 //!                             (go on in that segment, with sections of its
 //!                              own: one run at another address, or moved
-//!                              when the program runs; SEGMENT ~ goes back
+//!                              when the program runs; SEG ~ goes back
 //!                              to the program's own)
 //!         RELOCS name         (what to change to move segment name: a word
 //!                              for each address in it, or with RELOC PAGE
