@@ -66,8 +66,8 @@ impl fmt::Display for Error {
             write!(f, "{}:{line}: ", path::shown(file))?;
         }
         f.write_str(&self.text)?;
-        if let Some(raw) = &self.raw {
-            write!(f, "\n  {raw}")?;
+        for line in self.raw.iter().flat_map(|raw| raw.lines()) {
+            write!(f, "\n  {line}")?;
         }
         Ok(())
     }
@@ -203,12 +203,28 @@ impl Frame {
     }
 }
 
-/// A line of a source file.
+/// A line of a source file: with `\` at their ends, several lines joined
+/// into one, numbered as the first.
 #[derive(Clone)]
 pub(crate) struct Line {
     path: Rc<str>,
     number: usize,
+    /// The line; for lines joined, their code, one space where each `\`
+    /// was, and no comments.
     raw: String,
+    /// For lines joined, the lines as written, for the listing.
+    written: Option<Rc<str>>,
+}
+
+impl Line {
+    fn new(path: Rc<str>, number: usize, raw: String) -> Line {
+        Line { path, number, raw, written: None }
+    }
+
+    /// The line as the listing shows it.
+    fn shown(&self) -> &str {
+        self.written.as_deref().unwrap_or(&self.raw)
+    }
 }
 
 impl Values for Assembler {
@@ -676,11 +692,7 @@ impl Assembler {
                 String::from_utf8(bytes).map_err(|_| Error::new(format!("not UTF-8: {path}")))?
             }
         };
-        let lines: Vec<Line> = split_lines(&text)
-            .into_iter()
-            .enumerate()
-            .map(|(n, raw)| Line { path: path.clone(), number: n + 1, raw: raw.to_string() })
-            .collect();
+        let lines = join_lines(&path, &text)?;
         // Its anonymous labels are its own.
         if self.includes >= 32 {
             return Err(Error::new("includes nested more than 32 deep: does a file include itself?"));
@@ -743,8 +755,8 @@ impl Assembler {
             texts = Some(Line { raw, ..given.clone() });
         }
         let line = texts.as_ref().unwrap_or(&lines[i]);
-        let raw = line.raw.as_str();
-        let text = strip_comment(raw).trim();
+        let text = strip_comment(&line.raw).trim();
+        let raw = line.shown();
         let word = text.split_whitespace().next().unwrap_or("").to_uppercase();
         if word == "IF" {
             let taking = active && self.ev(after_chars(text, 2))? != 0;
@@ -829,7 +841,7 @@ impl Assembler {
             if let Some(next) = self.macro_line(lines, i, line)? {
                 return Ok(next);
             }
-            self.line(strip_comment(raw).trim_end(), raw, &line.path)?;
+            self.line(strip_comment(&line.raw).trim_end(), raw, &line.path)?;
             return Ok(i + 1);
         }
         self.note(raw);
@@ -883,7 +895,7 @@ impl Assembler {
             self.note_definition(&full, NameKind::Macro);
             self.macros.insert(full, Rc::new(m));
             for l in &lines[i..end] {
-                self.note(&l.raw);
+                self.note(l.shown());
             }
             return Ok(Some(end));
         }
@@ -922,10 +934,10 @@ impl Assembler {
             texts.push(macros::map_names(&a, |n| self.resolve(n, &m.frames)));
         }
         let binding = m.bind(&texts)?;
-        let body: Vec<Line> = m.body.iter().map(|l| Line { raw: macros::substitute(&l.raw, &binding), ..l.clone() }).collect();
+        let body: Vec<Line> = m.body.iter().map(|l| Line { raw: macros::substitute(&l.raw, &binding), written: None, ..l.clone() }).collect();
 
         let at = self.listing.len();
-        self.listing.push(ListLine { addr: Some(self.here), bytes: Vec::new(), raw: call.raw.clone(), cycles: None, call: true, dropped: false });
+        self.listing.push(ListLine { addr: Some(self.here), bytes: Vec::new(), raw: call.shown().to_string(), cycles: None, call: true, dropped: false });
         self.expansions += 1;
         self.scopes += 1;
         self.files += 1;
@@ -970,11 +982,11 @@ impl Assembler {
             return Err(syntax());
         }
         let end = self.block_end(lines, i)?;
-        self.note(&line.raw);
+        self.note(line.shown());
         self.loops += 1;
         let done = macros::list(list).into_iter().try_for_each(|item| {
             let binding = [(name.to_string(), item)];
-            let body: Vec<Line> = lines[i + 1..end - 1].iter().map(|l| Line { raw: macros::substitute(&l.raw, &binding), ..l.clone() }).collect();
+            let body: Vec<Line> = lines[i + 1..end - 1].iter().map(|l| Line { raw: macros::substitute(&l.raw, &binding), written: None, ..l.clone() }).collect();
             self.block(&body)
         });
         self.loops -= 1;
@@ -1400,7 +1412,7 @@ impl Assembler {
         let pad = if size <= 0x100 && offset + size > 0x100 { 0x100 - offset } else { 0 };
         self.emit(vec![0; pad as usize], raw, None)?;
         let (path, number) = self.written_at.clone().unwrap_or_else(|| (self.path.clone(), 0));
-        self.same = Some(SamePage { start: self.here, line: Line { path, number, raw: raw.to_string() } });
+        self.same = Some(SamePage { start: self.here, line: Line::new(path, number, raw.to_string()) });
         Ok(())
     }
 
@@ -1496,6 +1508,46 @@ fn split_lines(text: &str) -> Vec<&str> {
         rest = rest.strip_prefix("\r\n").or_else(|| rest.strip_prefix(['\n', '\r'])).unwrap_or(rest);
     }
     lines
+}
+
+/// The lines of file `path`, whose text is `text`, with each line whose
+/// code ends with `\` joined to the next.
+fn join_lines(path: &Rc<str>, text: &str) -> Result<Vec<Line>> {
+    let mut lines = Vec::new();
+    let mut physical = split_lines(text).into_iter().enumerate();
+    while let Some((n, first)) = physical.next() {
+        let Some(code) = continued(first) else {
+            lines.push(Line::new(path.clone(), n + 1, first.to_string()));
+            continue;
+        };
+        let mut line = Line::new(path.clone(), n + 1, code.trim_end().to_string());
+        let mut written = first.to_string();
+        loop {
+            let Some((_, next)) = physical.next() else {
+                return Err(Error::new("\\ on the file's last line: no line after it to join").at(&line));
+            };
+            written.push('\n');
+            written.push_str(next);
+            line.raw.push(' ');
+            match continued(next) {
+                Some(code) => line.raw.push_str(code.trim()),
+                None => {
+                    line.raw.push_str(strip_comment(next).trim());
+                    break;
+                }
+            }
+        }
+        line.written = Some(written.into());
+        lines.push(line);
+    }
+    Ok(lines)
+}
+
+/// The code of `line` before the `\` that ends it, if one does: the last
+/// character of its code, outside quotes.
+fn continued(line: &str) -> Option<&str> {
+    let code = strip_comment(line).trim_end();
+    code.strip_suffix('\\').filter(|before| before.matches('\'').count() % 2 == 0)
 }
 
 fn strip_comment(line: &str) -> &str {

@@ -33,6 +33,14 @@ pub fn strip_comment(line: &str) -> &str {
     line
 }
 
+/// `line`'s code before the `\` that ends it, if one does: a `\` outside
+/// quotes, after which there is only a comment. juku-asm joins the next line
+/// to such a line, a space where the `\` is.
+pub fn continued(line: &str) -> Option<&str> {
+    let code = strip_comment(line).trim_end();
+    code.strip_suffix('\\').filter(|before| before.matches('\'').count() % 2 == 0)
+}
+
 /// What a word is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Word {

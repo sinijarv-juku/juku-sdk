@@ -510,6 +510,38 @@ fn signatures() {
     assert_eq!(help(14, 11), None, "nop has none");
 }
 
+/// Lines `\` joins: their names are found on the line written, and
+/// completion and operands go on from the line above.
+#[test]
+fn joined_lines() {
+    let source = "\
+three   macro x, y, z
+        db x, y, z
+        endm
+one     equ 1
+two     equ 2
+        org 100h
+        three one, \\     ; first
+              two, \\
+              one
+        db two, \\
+           one
+";
+    let dir = workspace("joined_lines", &[("main.asm", source)]);
+    let (mut server, _) = start(&dir, "{}", "null");
+    assert!(server.assemble().is_empty(), "no errors");
+    let main = uri(&dir, "main.asm");
+    let def = ask(&mut server, "textDocument/definition", &at(&main, 7, 15, "")).0;
+    assert_eq!(places(&def), [p("main.asm", 4, 0, 3)], "two, on a joined line");
+    let context = r#","context":{"includeDeclaration":false}"#;
+    let refs = places(&ask(&mut server, "textDocument/references", &at(&main, 3, 0, context)).0);
+    assert_eq!(refs, [p("main.asm", 6, 14, 17), p("main.asm", 8, 14, 17), p("main.asm", 10, 11, 14)], "one, on each line it is on");
+    let help = ask(&mut server, "textDocument/signatureHelp", &at(&main, 8, 15, "")).0;
+    assert_eq!((help["signatures"].as_array()[0]["label"].as_str(), help["activeParameter"].as_i64()), (Some("three x, y, z"), Some(2)));
+    let items = labels(&ask(&mut server, "textDocument/completion", &at(&main, 10, 12, "")).0);
+    assert!(items.iter().any(|i| i == "one") && !items.iter().any(|i| i == "nop"), "operands, not a head: {items:?}");
+}
+
 /// The edits of a rename's answer: each file's name and (line, start,
 /// end, new text).
 fn renames(result: &Value) -> Vec<(String, i64, i64, i64, String)> {

@@ -32,6 +32,9 @@ pub struct Query<'a> {
 pub(crate) struct At {
     pub path: PathBuf,
     pub line: usize,
+    /// The first of the lines `\` joins it to, which the indexes have its
+    /// names on; else `line`.
+    pub first: usize,
     pub text: String,
     pub kind: Word,
     pub start: usize,
@@ -70,7 +73,34 @@ impl<'a> Query<'a> {
         let text = self.line(&path, line);
         let byte = text::byte_at(&text, character, self.utf8);
         let (kind, start, end) = text::word_at(&text, byte)?;
-        Some(At { path, line, text, kind, start, end })
+        let first = self.first_line(&path, line);
+        Some(At { path, line, first, text, kind, start, end })
+    }
+
+    /// The first of the lines `\` joins line `n` of `path` to: a line the
+    /// assembler takes as one is numbered as its first.
+    pub(crate) fn first_line(&mut self, path: &Path, n: usize) -> usize {
+        let mut first = n;
+        while first > 0 && text::continued(&self.line(path, first - 1)).is_some() {
+            first -= 1;
+        }
+        first
+    }
+
+    /// Line `first` of `path` and the lines `\` joins to it.
+    pub(crate) fn joined(&mut self, path: &Path, first: usize) -> std::ops::RangeInclusive<usize> {
+        let lines = self.line_count(path);
+        let mut last = first;
+        while last + 1 < lines && text::continued(&self.line(path, last)).is_some() {
+            last += 1;
+        }
+        first..=last
+    }
+
+    /// How many lines `path` has.
+    fn line_count(&mut self, path: &Path) -> usize {
+        self.line(path, 0);
+        text::split_lines(&self.texts[path]).len()
     }
 
     pub(crate) fn position(&self, line: usize, text: &str, byte: usize) -> Value {
@@ -88,11 +118,17 @@ impl<'a> Query<'a> {
         (text, found)
     }
 
-    /// Where `name` is on line `line` of `path`: the first word that can be
-    /// it, else the line's code.
+    /// Where `name` is on line `line` of `path`, or the lines `\` joins to
+    /// it: the first word that can be it, else the line's code.
     pub(crate) fn location(&mut self, path: &Path, line: usize, name: &str) -> Value {
-        let (text, found) = self.words_for(path, line, name);
-        let (start, end) = found.first().copied().unwrap_or_else(|| code_span(&text));
+        for n in self.joined(path, line) {
+            let (text, found) = self.words_for(path, n, name);
+            if let Some(&(start, end)) = found.first() {
+                return obj([("uri", self.uri(path).into()), ("range", self.range(n, &text, start, end))]);
+            }
+        }
+        let text = self.line(path, line);
+        let (start, end) = code_span(&text);
         obj([("uri", self.uri(path).into()), ("range", self.range(line, &text, start, end))])
     }
 
@@ -102,8 +138,8 @@ impl<'a> Query<'a> {
         let word = at.word();
         let mut found: Vec<(&str, &PathBuf)> = Vec::new();
         for (main, names) in &self.project.names {
-            let defs = names.defs.iter().filter(|d| d.line == at.line && d.path == at.path).map(|d| d.name.as_str());
-            let uses = names.uses.iter().filter(|u| u.line == at.line && u.path == at.path).map(|u| u.name.as_str());
+            let defs = names.defs.iter().filter(|d| d.line == at.first && d.path == at.path).map(|d| d.name.as_str());
+            let uses = names.uses.iter().filter(|u| u.line == at.first && u.path == at.path).map(|u| u.name.as_str());
             found.extend(defs.chain(uses).filter(|n| refers(n, word)).map(|n| (n, main)));
         }
         if found.is_empty() {
@@ -165,10 +201,12 @@ impl<'a> Query<'a> {
         text::sort(&mut lines);
         lines.dedup();
         let mut out = Vec::new();
-        for (path, line) in lines {
-            let (text, found) = self.words_for(path, line, &name);
-            for (start, end) in found {
-                out.push(obj([("uri", self.uri(path).into()), ("range", self.range(line, &text, start, end))]));
+        for (path, first) in lines {
+            for line in self.joined(path, first) {
+                let (text, found) = self.words_for(path, line, &name);
+                for (start, end) in found {
+                    out.push(obj([("uri", self.uri(path).into()), ("range", self.range(line, &text, start, end))]));
+                }
             }
         }
         out.into()

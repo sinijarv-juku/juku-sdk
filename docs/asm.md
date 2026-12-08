@@ -56,6 +56,15 @@ greeting:
 - Intel's mnemonics, registers and directives, in either case. Names are
   case-sensitive: `COUNT equ 3` and a label `count:` are two symbols. A
   label is a name with a colon, or a name in the first column.
+- A `\` at the end of a line's code joins the next line to it, with a
+  space in place of the `\`. A comment can follow the `\`; a `\` in
+  quotes is a character of the string. The lines joined are one line:
+  an error on them is the first one's, and the listing shows each.
+
+  ```asm
+  dph_a   dph xlt=skew, dpb=dpb_a, \  ; the drive's tables
+              csv=csv_a, alv=alv_a
+  ```
 - A label starting with a dot is local: `.next` after `main:` is
   `main.next`, and can be named that way from elsewhere. `equ` does not
   start a scope.

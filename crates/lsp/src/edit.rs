@@ -125,6 +125,18 @@ impl Query<'_> {
         Some((path, line, text, byte))
     }
 
+    /// The code of the lines above line `line` of `path` that `\` joins it
+    /// to, each `\` a space: what comes before the line in the line the
+    /// assembler takes. Empty for a line joined to none above.
+    fn joined_above(&mut self, path: &Path, line: usize) -> String {
+        let mut above = String::new();
+        for n in self.first_line(path, line)..line {
+            above += text::continued(&self.line(path, n)).unwrap_or("");
+            above.push(' ');
+        }
+        above
+    }
+
     /// `textDocument/completion`: on a line's head, the mnemonics,
     /// directives and macros; in its operands, the names it can use there,
     /// the registers and the functions; in an INCLUDE's quotes, files.
@@ -137,11 +149,14 @@ impl Query<'_> {
         // A word being typed: back to its first character.
         let start = before.char_indices().rev().take_while(|(_, c)| c.is_alphanumeric() || "_?@.".contains(*c)).last().map_or(cursor, |(i, _)| i);
         let prefix = &before[start..];
-        let (role, head_end) = role(&text, start);
+        // On a line `\` joins to those above, the head is theirs.
+        let above = self.joined_above(&path, line);
+        let whole = format!("{above}{text}");
+        let (role, head_end) = role(&whole, above.len() + start);
         if let Role::Operands(head) = role
             && (head.eq_ignore_ascii_case("include") || head.eq_ignore_ascii_case("incbin"))
         {
-            let rest = text[head_end..cursor].trim_start();
+            let rest = whole[head_end..above.len() + cursor].trim_start();
             return match rest.strip_prefix('\'').filter(|r| !r.contains('\'')) {
                 Some(typed) => self.files(&path, line, &text, cursor - typed.len(), cursor, head.eq_ignore_ascii_case("include")),
                 None => Vec::<Value>::new().into(),
@@ -294,11 +309,14 @@ impl Query<'_> {
         if text::strip_comment(before).len() < before.len() {
             return Value::Null;
         }
-        let (Role::Operands(head), head_end) = role(&text, cursor.max(1)) else { return Value::Null };
-        if !text[head_end..].starts_with(char::is_whitespace) || cursor <= head_end {
+        let above = self.joined_above(&path, line);
+        let whole = format!("{above}{text}");
+        let cursor = above.len() + cursor;
+        let (Role::Operands(head), head_end) = role(&whole, cursor.max(1)) else { return Value::Null };
+        if !whole[head_end..].starts_with(char::is_whitespace) || cursor <= head_end {
             return Value::Null;
         }
-        let active = commas(&before[head_end..]);
+        let active = commas(&whole[head_end..cursor]);
         let macro_def = self.visible(&path, line, "").into_iter().find(|(w, d)| d.kind == NameKind::Macro && w == head).map(|(_, d)| d.clone());
         let operands: Vec<String> = match &macro_def {
             Some(d) => {
@@ -408,6 +426,7 @@ impl Query<'_> {
             }
             text::sort(&mut lines);
             lines.dedup();
+            let lines: Vec<(std::path::PathBuf, usize)> = lines.into_iter().flat_map(|(path, first)| self.joined(&path, first).map(move |n| (path.clone(), n))).collect();
             for (path, line) in lines {
                 let (text, found) = self.words_for(&path, line, full);
                 for (_, end) in found {

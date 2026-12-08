@@ -62,7 +62,7 @@ impl Assembler {
             return Err(Error::new(format!("{full} defined twice")));
         }
         for l in &lines[i..=end] {
-            self.note(&l.raw);
+            self.note(l.shown());
         }
         // An error is its field's line's; before the last pass the struct
         // is left as it was, and the lines after it go on.

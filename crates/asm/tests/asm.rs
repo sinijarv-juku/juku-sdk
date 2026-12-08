@@ -319,6 +319,40 @@ fn quotes_and_tabs() {
     assert_eq!(p.image, [0x3E, 1, 0xC3, 0x00, 0x01]);
 }
 
+/// A `\` at the end of a line's code joins the next line to it.
+#[test]
+fn line_continuation() {
+    let source = "\
+pair    struct
+a       db 0
+b       dw 0
+        ends
+        org 100h
+        db 1, \\
+           2            ; the second
+x       pair a=3, \\    ; a comment after the \\
+             b=4142h
+        db '\\', 'a\\'  ; in quotes: no joining
+twice   macro p, q
+        db p, \\
+           q
+        endm
+        twice 5, \\
+              6
+";
+    let p = program("continuation", source);
+    assert_eq!(p.image, [1, 2, 3, 0x42, 0x41, b'\\', b'a', b'\\', 5, 6]);
+    let lst = p.listing();
+    let pad = " ".repeat(26);
+    assert!(lst.contains(&format!("0102  03 42 41            x       pair a=3, \\    ; a comment after the \\\n{pad}             b=4142h\n")), "{lst}");
+    assert!(lst.contains(&format!("0100  01 02                       db 1, \\\n{pad}           2            ; the second\n")), "{lst}");
+
+    // A joined line is its first line; the lines after keep their numbers.
+    assert_eq!(error("continued_error", "        db 1, \\\n           nowhere\n"), "p.asm:1: undefined symbol nowhere\n          db 1, nowhere");
+    assert_eq!(error("after_continued", "        db 1, \\\n           2\n        jmp nowhere\n"), "p.asm:3: undefined symbol nowhere\n          jmp nowhere");
+    assert_eq!(error("continued_last", "        nop\n        db 1, \\ ; more\n"), "p.asm:2: \\ on the file's last line: no line after it to join\n          db 1,");
+}
+
 /// The SDK's include files: all three at once, with no clash.
 #[test]
 fn headers() {

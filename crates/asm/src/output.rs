@@ -10,7 +10,9 @@ use crate::path;
 
 impl Program {
     /// The listing: each line's address, its first four bytes and, for an
-    /// instruction, its cycle count, then the line as written.
+    /// instruction, its cycle count, then the line as written: lines joined
+    /// with `\` each on a row of its own, with nothing before it but the
+    /// first.
     pub fn listing(&self) -> String {
         let mut out = String::new();
         for l in &self.listing {
@@ -23,7 +25,11 @@ impl Program {
                 hexes = "(left out)".to_string();
             }
             let cycles = l.cycles.map(|c| c.to_string()).unwrap_or_default();
-            _ = writeln!(out, "{head:4}  {hexes:14} {cycles:>3}  {}", l.raw);
+            let mut rows = l.raw.split('\n');
+            _ = writeln!(out, "{head:4}  {hexes:14} {cycles:>3}  {}", rows.next().unwrap_or(""));
+            for row in rows {
+                _ = writeln!(out, "{:26}{row}", "");
+            }
         }
         out
     }

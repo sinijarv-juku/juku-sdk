@@ -315,7 +315,7 @@ impl Assembler {
             self.note_use(&full);
         }
         if self.segs[i].first.is_none() {
-            let line = self.written_at.clone().map(|(path, number)| Line { path, number, raw: raw.to_string() });
+            let line = self.written_at.clone().map(|(path, number)| Line::new(path, number, raw.to_string()));
             self.segs[i].first = Some((self.seen, line));
             self.seen += 1;
         }
