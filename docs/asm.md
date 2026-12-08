@@ -87,9 +87,9 @@ greeting:
 - Numbers: `123`, `0ffh`, `1010b`, `12d`, `'c'`. Expressions use `+ - * / %
   & | ^ << >>`, `== != < > <= >=` (1 or 0), parentheses, unary `- ~ !`,
   `high(x)`, `low(x)`, `start(s)`, `end(s)` and `size(s)` of a section or a
-  segment and `load(s)` of a segment (below), `size(t)` of a struct or a
-  union (below), and `$` for the current address. Division rounds down,
-  and by 0 is 0.
+  segment and `load(s)` of a segment (below), `size(t)` of a struct, a
+  union or a field of one (below), and `$` for the current address.
+  Division rounds down, and by 0 is 0.
 - Directives:
 
   | | |
@@ -534,9 +534,9 @@ spare   sprite                  ; reserved: spare.pos.x and the rest
   name is bytes of the struct that no value can be given for.
 - Each field's offset is a symbol under the struct's name: `sprite.name`
   is 2, and `sprite.pos.y` 1. The struct's own name is not a symbol;
-  `size(sprite)` is its size, 14. A struct is named under the namespaces
-  around it, as a label is (`dos.fcb`), and can be used above its
-  definition.
+  `size(sprite)` is its size, 14, and `size(sprite.name)` a field's, 8.
+  A struct is named under the namespaces around it, as a label is
+  (`dos.fcb`), and can be used above its definition.
 - A struct's name where a mnemonic would be lays it out, as `db` would,
   and a label on the line names each field under it: `hero.pos.y` is the
   address of hero's `pos.y`. In `bss` it only reserves, and takes no

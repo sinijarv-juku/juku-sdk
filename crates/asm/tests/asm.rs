@@ -817,13 +817,17 @@ spare   sprite
     let dir = write(
         "structs_namespace",
         &[
-            ("p.asm", "        org 100h\nmine    t.pair 1, 2\n        db size(t.pair), t.pair.b\n        include 'types.inc' as t\n"),
+            ("p.asm", "        org 100h\nmine    t.pair 1, 2\n        db size(t.pair), t.pair.b, size(t.pair.b)\n        include 'types.inc' as t\n"),
             ("types.inc", "pair    struct\na       db 0\nb       dw 0\n        ends\n"),
         ],
     );
     let p = assemble(&dir.join("p.asm")).unwrap();
-    assert_eq!(p.image, [1, 2, 0, 3, 1]);
+    assert_eq!(p.image, [1, 2, 0, 3, 1, 2]);
     assert_eq!(value(&p, "mine.b"), 0x101);
+
+    // size() of a field, and of a field of a struct in a struct.
+    let p = program("structs_field_size", &format!("        db size(sprite.name), size(sprite.pos), size(sprite.pos.y), size(sprite.flags)\n{}", &source[source.find("point   struct").unwrap()..source.find("        data").unwrap()]));
+    assert_eq!(p.image, [4, 2, 1, 2]);
 
     let s = "pt      struct\nx       db 0\nname    ds 2\n        ends\n";
     let e = |test: &str, line: &str| error(test, &format!("{s}{line}\n"));
@@ -834,7 +838,8 @@ spare   sprite
     assert_eq!(e("struct_order", "        pt x=1, 2"), "p.asm:5: a value without its field's name after one with it\n          pt x=1, 2");
     assert_eq!(e("struct_bss", "        bss\n        pt 1"), "p.asm:6: a struct in BSS takes no values: it is reserved, not set\n          pt 1");
     assert_eq!(e("struct_number", "        db pt"), "p.asm:5: pt is a struct, not a number: size(pt) is its size\n          db pt");
-    assert_eq!(e("struct_size", "        db size(qq)"), "p.asm:5: size() takes a section (code, const, data, bss), a segment or a struct: qq\n          db size(qq)");
+    assert_eq!(e("field_size", "        db size(pt.z)"), "p.asm:5: size() takes a section (code, const, data, bss), a segment, a struct or a struct's field: pt.z\n          db size(pt.z)");
+    assert_eq!(e("struct_size", "        db size(qq)"), "p.asm:5: size() takes a section (code, const, data, bss), a segment, a struct or a struct's field: qq\n          db size(qq)");
     let e = error("struct_kind", "pt      struct\nx       dd 0\n        ends\n");
     assert_eq!(e, "p.asm:2: a field is DB, DW, DS or a struct: dd\n  x       dd 0");
     let e = error("struct_ends", "pt      struct\nx       db 0\n");
@@ -948,7 +953,7 @@ after:  nop
 
     assert_eq!(error("section_operands", "        data 5\n"), "p.asm:1: DATA takes no operands\n          data 5");
     let e = error("section_name", "        dw size(text)\n");
-    assert_eq!(e, "p.asm:1: size() takes a section (code, const, data, bss), a segment or a struct: text\n          dw size(text)");
+    assert_eq!(e, "p.asm:1: size() takes a section (code, const, data, bss), a segment, a struct or a struct's field: text\n          dw size(text)");
 }
 
 /// Anonymous labels: `@:`, found by `@-` and `@+`, one sign more for each

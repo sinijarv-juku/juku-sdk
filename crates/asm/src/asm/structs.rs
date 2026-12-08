@@ -209,16 +209,48 @@ impl Assembler {
         (0..=self.frames.len()).rev().map(|d| self.full(name, d)).find_map(|n| self.structs.get(&n).cloned())
     }
 
-    /// SIZE() of `name`, qualified, when it is not a section: the struct's
-    /// size. Before the last pass one not found is 0, and noted.
-    pub fn struct_size(&mut self, name: &str) -> Result<i64> {
-        match self.find_struct(name) {
-            Some(s) if self.strict && !self.structs_defined.contains(&s.name) => Err(Error::new("not known yet")),
-            Some(s) => {
-                self.note_use(&s.name);
-                Ok(s.size())
+    /// The struct `name` names a field of, and the field's full name and
+    /// size: `fcb.t` of struct `fcb`, `sprite.pos.y` of a struct in a struct.
+    fn find_field(&self, name: &str) -> Option<(Rc<Struct>, String, i64)> {
+        let dots: Vec<usize> = name.match_indices('.').map(|(i, _)| i).filter(|&i| i > 0).collect();
+        for &dot in dots.iter().rev() {
+            let Some(owner) = self.find_struct(&name[..dot]) else { continue };
+            let mut s = owner.clone();
+            let mut parts = name[dot + 1..].split('.').peekable();
+            loop {
+                let part = parts.next()?;
+                let f = s.fields.iter().find(|f| f.name.as_deref() == Some(part))?;
+                if parts.peek().is_none() {
+                    let size = f.size as i64;
+                    return Some((owner.clone(), format!("{}{}", owner.name, &name[dot..]), size));
+                }
+                s = f.inner.clone()?;
             }
-            None if self.last_pass => Err(Error::new(format!("size() takes a section (code, const, data, bss), a segment or a struct: {}", name.trim_start_matches(CALLERS)))),
+        }
+        None
+    }
+
+    /// SIZE() of `name`, qualified, when it is not a section: the size of
+    /// the struct or the struct's field. Before the last pass one not found
+    /// is 0, and noted.
+    pub fn struct_size(&mut self, name: &str) -> Result<i64> {
+        if let Some(s) = self.find_struct(name) {
+            if self.strict && !self.structs_defined.contains(&s.name) {
+                return Err(Error::new("not known yet"));
+            }
+            self.note_use(&s.name);
+            return Ok(s.size());
+        }
+        match self.find_field(name) {
+            Some((s, _, _)) if self.strict && !self.structs_defined.contains(&s.name) => Err(Error::new("not known yet")),
+            Some((_, full, size)) => {
+                self.note_use(&full);
+                Ok(size)
+            }
+            None if self.last_pass => Err(Error::new(format!(
+                "size() takes a section (code, const, data, bss), a segment, a struct or a struct's field: {}",
+                name.trim_start_matches(CALLERS)
+            ))),
             None => {
                 self.unresolved = true;
                 Ok(0)

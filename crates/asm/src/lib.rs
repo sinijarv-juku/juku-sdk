@@ -67,9 +67,10 @@
 //! Numbers: 123, 0FFh, 1010b, 'c'. Expressions use + - * / % & | ^ << >>,
 //! == != < > <= >= (1 or 0), ( ), unary - ~ !, HIGH(x), LOW(x), START(s),
 //! END(s) and SIZE(s) of a section or a segment, LOAD(s) of a segment,
-//! SIZE(t) of a struct, and $ for the current address. In a moved segment,
-//! the expressions placed are checked: an address in it must be a whole
-//! word, plus or minus a number, for RELOCS to move it.
+//! SIZE(t) of a struct or a struct's field, and $ for the current
+//! address. In a moved segment, the expressions placed are checked: an
+//! address in it must be a whole word, plus or minus a number, for RELOCS
+//! to move it.
 //!
 //! Symbols are resolved by assembling again until none moves, at most ten
 //! times, and then once more: the last pass. Errors are that pass's, the

@@ -283,7 +283,7 @@ impl<'a> Expr<'a, '_> {
         let arg = self.take();
         let closed = self.take() == Some(Token::Op(")"));
         let f = name.to_lowercase();
-        let takes = if what == 2 { "a section (code, const, data, bss), a segment or a struct" } else { "a section (code, const, data, bss) or a segment" };
+        let takes = if what == 2 { "a section (code, const, data, bss), a segment, a struct or a struct's field" } else { "a section (code, const, data, bss) or a segment" };
         // A full name after `^` is one CSTR() wrote.
         let used = !matches!(&arg, Some(Token::Name(s)) if s.starts_with(CALLERS));
         let target = match (&arg, closed) {
