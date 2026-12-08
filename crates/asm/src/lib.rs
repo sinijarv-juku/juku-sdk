@@ -37,6 +37,14 @@
 //!                              DS with no fill, ALIGN and structs, and
 //!                              reserves memory that is not part of the
 //!                              output file)
+//!         SEGMENT name[, AT address | RELOC | RELOC PAGE]
+//!                             (go on in that segment, with sections of its
+//!                              own: one run at another address, or moved
+//!                              when the program runs; SEGMENT ~ goes back
+//!                              to the program's own)
+//!         RELOCS name         (what to change to move segment name: a word
+//!                              for each address in it, or with RELOC PAGE
+//!                              a bitmap of the high bytes)
 //! ```
 //!
 //! Names are case-sensitive; mnemonics, registers and directives are not.
@@ -55,8 +63,10 @@
 //!
 //! Numbers: 123, 0FFh, 1010b, 'c'. Expressions use + - * / % & | ^ << >>,
 //! == != < > <= >= (1 or 0), ( ), unary - ~ !, HIGH(x), LOW(x), START(s),
-//! END(s) and SIZE(s) of a section, SIZE(t) of a struct, and $ for the
-//! current address.
+//! END(s) and SIZE(s) of a section or a segment, LOAD(s) of a segment,
+//! SIZE(t) of a struct, and $ for the current address. In a moved segment,
+//! the expressions placed are checked: an address in it must be a whole
+//! word, plus or minus a number, for RELOCS to move it.
 //!
 //! Symbols are resolved by assembling again until none moves, at most ten
 //! times, and then once more: the last pass. Errors are that pass's, the

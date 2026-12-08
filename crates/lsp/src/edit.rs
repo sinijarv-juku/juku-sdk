@@ -18,13 +18,15 @@ use crate::uri;
 pub const REQUEST_FAILED: i64 = -32803;
 
 /// The directives, as source writes them.
-const DIRECTIVES: [&str; 28] = [
+const DIRECTIVES: [&str; 30] = [
     "org", "equ", "set", "db", "dw", "ds", "align", "rept", "for", "macro", "endm", "if", "elseif", "else", "endif", "include", "incbin",
-    "assert", "code", "const", "data", "bss", "opt", "struct", "union", "ends", "samepage", "endsamepage",
+    "assert", "code", "const", "data", "bss", "opt", "struct", "union", "ends", "samepage", "endsamepage", "segment", "relocs",
 ];
 /// The functions an operand can call.
-const FUNCTIONS: [&str; 16] =
-    ["high", "low", "start", "end", "size", "same", "reg", "pair", "const", "blank", "count", "defined", "cstr", "upper", "lower", "reverse"];
+const FUNCTIONS: [&str; 17] = [
+    "high", "low", "start", "end", "size", "load", "same", "reg", "pair", "const", "blank", "count", "defined", "cstr", "upper", "lower",
+    "reverse",
+];
 const REGISTERS: [&str; 10] = ["a", "b", "c", "d", "e", "h", "l", "m", "sp", "psw"];
 
 /// LSP's CompletionItemKind for each kind of word.
@@ -81,6 +83,7 @@ fn item_kind(d: &Def) -> i64 {
         NameKind::Set => 6,                       // Variable
         NameKind::Field => 5,                     // Field
         NameKind::Struct | NameKind::Union => 22, // Struct
+        NameKind::Segment => 9,                   // Module
     }
 }
 

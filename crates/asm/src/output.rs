@@ -52,7 +52,9 @@ impl Program {
     /// for each line after it how many lines on it is and its length. `data`
     /// is the ranges DB, DW, DS, ALIGN and INCBIN made. A label on a line of
     /// data, or on memory reserved in BSS, has the size of that line as a
-    /// third field: what a watchpoint on it watches.
+    /// third field: what a watchpoint on it watches. `segments` has the
+    /// program's segments but its own: each one's name, kind, where it
+    /// runs, where its bytes are in the image and how many they are.
     pub fn debug_info(&self, dbg: &Path, image: &Path) -> String {
         let folder = path::absolute(dbg).parent().map(Path::to_path_buf).unwrap_or_default();
         let mut spans: Vec<_> = self.spans.iter().collect();
@@ -111,13 +113,19 @@ impl Program {
         let blocks: Vec<_> = blocks.iter().map(|b| format!("[{}]", numbers(b))).collect();
         let data: Vec<_> = data.iter().map(|d| format!("[{}]", numbers(d))).collect();
         let files: Vec<_> = files.iter().map(|f| json_string(f)).collect();
+        let segments: Vec<_> = self
+            .segments
+            .iter()
+            .map(|s| format!("[{},{},{}]", json_string(&s.name), json_string(s.kind.text()), numbers(&[s.start, s.load, s.size])))
+            .collect();
         let mut out = String::new();
         out.push_str("{\n");
-        out.push_str("  \"version\": 2,\n");
+        out.push_str("  \"version\": 3,\n");
         _ = writeln!(out, "  \"image\": {},", json_string(&path::portable(image, &folder)));
         _ = writeln!(out, "  \"load\": {},", self.load);
         _ = writeln!(out, "  \"size\": {},", self.image.len());
         _ = writeln!(out, "  \"entry\": {},", self.load);
+        _ = writeln!(out, "  \"segments\": {},", table(&segments));
         _ = writeln!(out, "  \"files\": [{}],", files.join(", "));
         _ = writeln!(out, "  \"lines\": {},", table(&blocks));
         _ = writeln!(out, "  \"data\": [{}],", data.join(","));

@@ -76,8 +76,23 @@
         "directive": {
             "patterns": [
                 {
+                    "comment": "SEGMENT name, kind: the kind (AT, RELOC, RELOC PAGE) after the name only.",
+                    "match": "(?i)\\b(SEGMENT)\\s+([A-Za-z_?@][\\w?@]*)\\s*,\\s*(AT|RELOC(?:\\s+PAGE)?)\\b",
+                    "captures": {
+                        "1": {
+                            "name": "keyword.control.directive.juku-asm"
+                        },
+                        "2": {
+                            "name": "entity.name.namespace.juku-asm"
+                        },
+                        "3": {
+                            "name": "keyword.control.directive.juku-asm"
+                        }
+                    }
+                },
+                {
                     "name": "keyword.control.directive.juku-asm",
-                    "match": "(?i)\\b(?:ORG|EQU|SET|DB|DW|DS|ALIGN|REPT|FOR|MACRO|ENDM|IF|ELSEIF|ELSE|ENDIF|INCLUDE|INCBIN|ASSERT|CODE|CONST|DATA|BSS|OPT|STRUCT|UNION|ENDS|SAMEPAGE|ENDSAMEPAGE)\\b"
+                    "match": "(?i)\\b(?:ORG|EQU|SET|DB|DW|DS|ALIGN|REPT|FOR|MACRO|ENDM|IF|ELSEIF|ELSE|ENDIF|INCLUDE|INCBIN|ASSERT|CODE|CONST|DATA|BSS|OPT|STRUCT|UNION|ENDS|SAMEPAGE|ENDSAMEPAGE|SEGMENT|RELOCS)\\b"
                 },
                 {
                     "comment": "INCLUDE 'file' AS name: AS after the file name only.",
@@ -100,7 +115,7 @@
         },
         "function": {
             "name": "support.function.juku-asm",
-            "match": "(?i)\\b(?:HIGH|LOW|START|END|SIZE|SAME|REG|PAIR|CONST|BLANK|COUNT|DEFINED|REVERSE|CSTR|UPPER|LOWER)(?=\\s*\\()"
+            "match": "(?i)\\b(?:HIGH|LOW|START|END|SIZE|LOAD|SAME|REG|PAIR|CONST|BLANK|COUNT|DEFINED|REVERSE|CSTR|UPPER|LOWER)(?=\\s*\\()"
         },
         "anonymous": {
             "comment": "A reference to an anonymous label: @- @-- @+ @++.",

@@ -342,6 +342,7 @@ pub(crate) fn symbol_kind(d: &Def) -> i64 {
         NameKind::Set => 13,                      // Variable
         NameKind::Field => 8,                     // Field
         NameKind::Struct | NameKind::Union => 23, // Struct
+        NameKind::Segment => 2,                   // Module
     }
 }
 
@@ -367,6 +368,7 @@ pub(crate) fn value_text(d: &Def) -> Option<String> {
         NameKind::Struct => format!("struct of {} bytes", v?),
         NameKind::Union => format!("union of {} bytes", v?),
         NameKind::Macro => "macro".to_string(),
+        NameKind::Segment => format!("segment at {}", hex_digits(v? & 0xFFFF, 4)),
     })
 }
 

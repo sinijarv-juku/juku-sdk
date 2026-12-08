@@ -1,10 +1,85 @@
 //! Operand expressions, evaluated by recursive descent.
 
-use crate::asm::{Assembler, CALLERS, Error, Result, SECTIONS, check_caller, name_len};
+use crate::asm::{Assembler, CALLERS, Error, Result, SegKind, check_caller, name_len};
+
+/// What a value is made of besides numbers: addresses in segments that are
+/// moved when the program runs, which RELOCS must say how to move.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub(crate) struct Rel {
+    /// (segment, high, times): the value moves `times` as far as the
+    /// segment does, in bytes, or with `high` in pages: `high()` of an
+    /// address in a segment moved by pages.
+    pub terms: Vec<(usize, bool, i64)>,
+    /// The segments whose addresses it uses otherwise than adding a number
+    /// to them.
+    pub spoiled: Vec<usize>,
+}
+
+impl Rel {
+    /// An address in segment `seg`.
+    pub fn of(seg: usize) -> Rel {
+        Rel { terms: vec![(seg, false, 1)], spoiled: Vec::new() }
+    }
+
+    /// No address of a moved segment in it.
+    pub fn is_plain(&self) -> bool {
+        self.terms.is_empty() && self.spoiled.is_empty()
+    }
+
+    /// How many times it moves as far as segment `seg`, in bytes or, with
+    /// `high`, in pages.
+    pub fn count(&self, seg: usize, high: bool) -> i64 {
+        self.terms.iter().filter(|t| t.0 == seg && t.1 == high).map(|t| t.2).sum()
+    }
+
+    /// This one plus `sign` times `other`.
+    fn add(mut self, other: Rel, sign: i64) -> Rel {
+        for (seg, high, n) in other.terms {
+            match self.terms.iter_mut().find(|t| t.0 == seg && t.1 == high) {
+                Some(t) => t.2 += sign * n,
+                None => self.terms.push((seg, high, sign * n)),
+            }
+        }
+        self.terms.retain(|t| t.2 != 0);
+        self.spoil_with(other.spoiled);
+        self
+    }
+
+    /// Both, used otherwise than added: no longer addresses.
+    fn spoil(self, other: Rel) -> Rel {
+        let mut r = self.add(other, 1);
+        let segs: Vec<usize> = r.terms.drain(..).map(|t| t.0).collect();
+        r.spoil_with(segs);
+        r
+    }
+
+    fn spoil_with(&mut self, segs: Vec<usize>) {
+        for s in segs {
+            if !self.spoiled.contains(&s) {
+                self.spoiled.push(s);
+            }
+        }
+    }
+}
+
+/// A value, and the addresses of moved segments in it.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub(crate) struct Val {
+    pub v: i64,
+    pub rel: Rel,
+}
+
+impl Val {
+    fn num(v: i64) -> Val {
+        Val { v, rel: Rel::default() }
+    }
+}
 
 #[derive(Clone, PartialEq)]
 enum Token<'a> {
     Num(i64),
+    /// `$`.
+    Here,
     /// Qualified: a local label has its scope.
     Name(String),
     /// An anonymous label: -1 for `@-`, 2 for `@++`.
@@ -25,7 +100,7 @@ const LEVELS: [&[&str]; 7] = [
 
 /// The value of `text`. Before the last pass a symbol not defined yet is 0,
 /// and notes that the pass has one.
-pub(crate) fn eval(text: &str, asm: &mut Assembler) -> Result<i64> {
+pub(crate) fn eval(text: &str, asm: &mut Assembler) -> Result<Val> {
     let tokens = tokens(text, asm)?;
     let mut e = Expr { tokens, pos: 0, asm };
     let v = e.binary(0)?;
@@ -52,7 +127,7 @@ fn tokens<'a>(text: &'a str, asm: &Assembler) -> Result<Vec<Token<'a>>> {
             check_caller(&s[..n], asm.depth())?;
             (Token::Name(asm.qualify(&s[..n])), n)
         } else if let Some(rest) = s.strip_prefix(CALLERS)
-            && !matches!(out.last(), Some(Token::Num(_) | Token::Name(_) | Token::Anon(_) | Token::Op(")")))
+            && !matches!(out.last(), Some(Token::Num(_) | Token::Here | Token::Name(_) | Token::Anon(_) | Token::Op(")")))
             && let n @ 1.. = name_len(rest)
         {
             // A full name, as a macro's argument: `^name`.
@@ -62,7 +137,7 @@ fn tokens<'a>(text: &'a str, asm: &Assembler) -> Result<Vec<Token<'a>>> {
             let n = rest.chars().take_while(|&c| c == sign).count();
             (Token::Anon(if sign == '-' { -(n as i64) } else { n as i64 }), 1 + n)
         } else if c == '$' {
-            (Token::Num(asm.here), 1)
+            (Token::Here, 1)
         } else {
             let two = ["<<", ">>", "==", "!=", "<=", ">="].iter().any(|op| s.starts_with(op));
             let n = if two { 2 } else { c.len_utf8() };
@@ -121,7 +196,7 @@ impl<'a> Expr<'a, '_> {
         token
     }
 
-    fn binary(&mut self, level: usize) -> Result<i64> {
+    fn binary(&mut self, level: usize) -> Result<Val> {
         if level == LEVELS.len() {
             return self.unary();
         }
@@ -131,19 +206,35 @@ impl<'a> Expr<'a, '_> {
         {
             self.pos += 1;
             let r = self.binary(level + 1)?;
-            v = apply(op, v, r)?;
+            // Only adding and subtracting keep an address one.
+            let rel = match op {
+                "+" => v.rel.add(r.rel, 1),
+                "-" => v.rel.add(r.rel, -1),
+                _ => v.rel.spoil(r.rel),
+            };
+            v = Val { v: apply(op, v.v, r.v)?, rel };
         }
         Ok(v)
     }
 
-    fn unary(&mut self) -> Result<i64> {
+    fn unary(&mut self) -> Result<Val> {
         match self.take() {
-            Some(Token::Op("-")) => Ok(self.unary()?.wrapping_neg()),
-            Some(Token::Op("~")) => Ok(!self.unary()?),
-            Some(Token::Op("!")) => Ok((self.unary()? == 0) as i64),
+            Some(Token::Op("-")) => {
+                let v = self.unary()?;
+                Ok(Val { v: v.v.wrapping_neg(), rel: Rel::default().add(v.rel, -1) })
+            }
+            Some(Token::Op("~")) => {
+                let v = self.unary()?;
+                Ok(Val { v: !v.v, rel: v.rel.spoil(Rel::default()) })
+            }
+            Some(Token::Op("!")) => {
+                let v = self.unary()?;
+                Ok(Val { v: (v.v == 0) as i64, rel: v.rel.spoil(Rel::default()) })
+            }
             Some(Token::Op("(")) => self.parenthesized(),
             Some(Token::Op("[")) => Err(Error::new("a list is not a number")),
-            Some(Token::Num(v)) => Ok(v),
+            Some(Token::Num(v)) => Ok(Val::num(v)),
+            Some(Token::Here) => Ok(Val { v: self.asm.here, rel: self.asm.here_rel() }),
             Some(Token::Anon(_)) if self.asm.strict => Err(Error::new("not known yet")),
             Some(Token::Anon(n)) => self.asm.anon(n),
             Some(Token::Name(name)) => {
@@ -152,57 +243,90 @@ impl<'a> Expr<'a, '_> {
                 if (high || low) && self.peek() == Some(&Token::Op("(")) {
                     self.pos += 1;
                     let v = self.parenthesized()?;
-                    return Ok(if high { (v >> 8) & 0xFF } else { v & 0xFF });
+                    let rel = self.half(v.rel, high);
+                    return Ok(Val { v: if high { (v.v >> 8) & 0xFF } else { v.v & 0xFF }, rel });
                 }
-                let bound = ["START", "END", "SIZE"].iter().position(|f| name.eq_ignore_ascii_case(f));
+                let bound = ["START", "END", "SIZE", "LOAD"].iter().position(|f| name.eq_ignore_ascii_case(f));
                 if let Some(what) = bound
                     && self.peek() == Some(&Token::Op("("))
                 {
                     self.pos += 1;
-                    let arg = self.take();
-                    let section = match &arg {
-                        Some(Token::Name(s)) => SECTIONS.iter().position(|n| s.eq_ignore_ascii_case(n)),
-                        _ => None,
-                    };
-                    let closed = self.take() == Some(Token::Op(")"));
-                    // SIZE() of a struct.
-                    if let (2, None, Some(Token::Name(s)), true) = (what, section, &arg, closed) {
-                        return self.asm.struct_size(s);
-                    }
-                    let (Some(section), true) = (section, closed) else {
-                        let f = name.to_lowercase();
-                        if what == 2 {
-                            return Err(Error::new("size() takes a section (code, const, data, bss) or a struct"));
-                        }
-                        return Err(Error::new(format!("{f}() takes a section: code, const, data or bss")));
-                    };
-                    if self.asm.strict {
-                        return Err(Error::new("not known yet"));
-                    }
-                    return Ok(self.asm.bound(what, section));
+                    return self.bound(what, &name);
                 }
                 if self.asm.strict && !self.asm.is_defined(&name) {
                     return Err(Error::new("not known yet"));
                 }
-                if let Some(v) = self.asm.lookup(&name)? {
-                    return Ok(v);
+                if let Some((v, rel)) = self.asm.lookup(&name)? {
+                    return Ok(Val { v, rel });
                 }
                 if self.asm.last_pass {
                     let name = name.trim_start_matches('^');
                     if self.asm.is_struct(name) {
                         return Err(Error::new(format!("{name} is a struct, not a number: size({name}) is its size")));
                     }
+                    if self.asm.segment_named(name).is_some() {
+                        return Err(Error::new(format!("{name} is a segment, not a number: start({name}) is where it starts")));
+                    }
                     return Err(Error::new(format!("undefined symbol {name}")));
                 }
                 self.asm.unresolved = true;
-                Ok(0)
+                Ok(Val::num(0))
             }
             _ => Err(Error::new("bad expression")),
         }
     }
 
+    /// START, END, SIZE or LOAD (`what` 0 to 3), called `name`, of what is
+    /// in the parentheses after it: a section, a segment, a segment's
+    /// section, `~`, or for SIZE a struct.
+    fn bound(&mut self, what: usize, name: &str) -> Result<Val> {
+        let arg = self.take();
+        let closed = self.take() == Some(Token::Op(")"));
+        let f = name.to_lowercase();
+        let takes = if what == 2 { "a section (code, const, data, bss), a segment or a struct" } else { "a section (code, const, data, bss) or a segment" };
+        // A full name after `^` is one CSTR() wrote.
+        let used = !matches!(&arg, Some(Token::Name(s)) if s.starts_with(CALLERS));
+        let target = match (&arg, closed) {
+            (Some(Token::Op("~")), true) => Some((0, None)),
+            (Some(Token::Name(s)), true) => self.asm.target(s),
+            _ => return Err(Error::new(format!("{f}() takes {takes}"))),
+        };
+        let Some((segment, section)) = target else {
+            let Some(Token::Name(s)) = arg else { unreachable!("a name") };
+            if what == 2 {
+                return self.asm.struct_size(&s).map(Val::num);
+            }
+            if self.asm.last_pass {
+                return Err(Error::new(format!("{f}() takes {takes}: {}", s.trim_start_matches(CALLERS))));
+            }
+            self.asm.unresolved = true;
+            return Ok(Val::num(0));
+        };
+        if self.asm.strict {
+            return Err(Error::new("not known yet"));
+        }
+        Ok(self.asm.bound(what, segment, section, used))
+    }
+
+    /// The addresses in `rel` as HIGH() (`high`) or LOW() takes them: of a
+    /// segment moved by pages, the high byte moves with it and the low one
+    /// does not; of one moved by bytes, neither can be moved.
+    fn half(&self, rel: Rel, high: bool) -> Rel {
+        let mut out = Rel { terms: Vec::new(), spoiled: rel.spoiled };
+        let mut spoiled = Vec::new();
+        for (seg, was_high, n) in rel.terms {
+            match self.asm.seg_kind(seg) {
+                SegKind::Page if !was_high && high => out.terms.push((seg, true, n)),
+                SegKind::Page if !was_high => {}
+                _ => spoiled.push(seg),
+            }
+        }
+        out.spoil_with(spoiled);
+        out
+    }
+
     /// The rest of `( expr )`, after the opening parenthesis.
-    fn parenthesized(&mut self) -> Result<i64> {
+    fn parenthesized(&mut self) -> Result<Val> {
         let v = self.binary(0)?;
         if self.take() != Some(Token::Op(")")) {
             return Err(Error::new("missing )"));

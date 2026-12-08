@@ -71,6 +71,167 @@ fn directives() {
     assert_eq!(program.image[5..7], [0x0D, 0x02], "dw end(data) - 100h");
 }
 
+/// A segment that runs at another address and one that is moved, with its
+/// RELOCS table: their rows in the debug information.
+#[test]
+fn segments() {
+    let program = check_demo("segments");
+    let p = &program.image;
+    let (load, driver) = (0xCA00, 0xCA6F);
+    // The loader's bytes follow the program's own; it runs at 100h.
+    let lst = program.listing();
+    assert!(lst.contains("0100  31 00 01        10  .run:   lxi sp, 100h"), "{lst}");
+    assert_eq!(p[1..3], [0x1A, 0xCA], "lxi h, load(loader)");
+    assert_eq!(p[0x1A..0x1D], [0x31, 0x00, 0x01], "lxi sp, 100h where it is in the image");
+    // The driver's words that hold an address in it, by offset.
+    let at = 0x14D - 0x100 + 0x1A;
+    let table: Vec<u16> = p[at..at + 8].chunks(2).map(|w| u16::from_le_bytes([w[0], w[1]])).collect();
+    assert_eq!(table, [0x01, 0x0A, 0x0D, 0x11]);
+    for o in table {
+        let word = u16::from_le_bytes([p[driver - load + o as usize], p[driver - load + o as usize + 1]]);
+        assert!((driver as u16..driver as u16 + 0x1D).contains(&word), "{o:X}: {word:04X}");
+    }
+}
+
+/// A PRL file: a header, a segment moved by pages assembled at 100h, and
+/// its bitmap after it, where its BSS would be.
+#[test]
+fn segment_by_pages() {
+    let p = program(
+        "segment_page",
+        "        org 0
+        db 0
+        dw start(prl.bss) - start(prl)
+        db 0
+        dw size(prl.bss)
+        ds 100h - $
+
+        segment prl, reloc page
+        org 100h
+        lxi h, table            ; 102h: a high byte
+        mvi a, high(buffer)     ; 104h
+        mvi b, low(buffer)
+        align 16
+        dw buffer + 3, $        ; 111h, 113h
+        const
+table:  db 1, 2, 3
+        bss
+buffer: ds 128
+
+        segment ~
+        const
+        org end(prl.data)
+        relocs prl
+",
+    );
+    assert_eq!(p.image[..6], [0, 0x17, 0, 0, 0x80, 0]);
+    assert_eq!(p.image[0x100..0x105], [0x21, 0x14, 0x01, 0x3E, 0x01]);
+    assert_eq!(p.image[0x117..], [0b0010_1000, 0, 0b0101_0000], "a bit for each of 17h bytes");
+}
+
+/// Where a segment line leaves local and anonymous labels, the section
+/// and the segment after an INCLUDE, and a kind given on a later line.
+#[test]
+fn segment_lines() {
+    let dir = write(
+        "segment_lines",
+        &[
+            (
+                "p.asm",
+                "        org 100h
+main:   jmp ov.go
+@:      nop
+        segment ov
+.go:    jnz @+                  ; ov.go, and the @: below
+@:      lxi h, msg
+        include 'lib.asm'
+        nop                     ; still in ov's code
+        segment ~
+        data
+        if 1
+        segment ov, at 8000h
+        endif
+        const                   ; ov's const
+msg:    db 'x'
+        segment ~
+        db 1                    ; the program's data
+",
+            ),
+            ("lib.asm", "        segment ~\n        const\nlib_s:  db 'y'\n"),
+        ],
+    );
+    let p = assemble(&dir.join("p.asm")).unwrap();
+    assert_eq!(value(&p, "ov.go"), 0x8000);
+    assert_eq!(value(&p, "msg"), 0x8007);
+    assert_eq!(value(&p, "lib_s"), 0x104);
+    #[rustfmt::skip]
+    assert_eq!(p.image, [
+        0xC3, 0x00, 0x80, 0x00, b'y', 1,
+        0xC2, 0x03, 0x80, 0x21, 0x07, 0x80, 0x00, b'x',
+    ]);
+    let info = p.debug_info(&dir.join("p.dbg"), &dir.join("p.bin"));
+    assert!(info.contains("\"segments\": [\n    [\"ov\",\"at\",32768,262,8]\n  ],"), "{info}");
+
+    // Where an editor finds the segment defined, with where it runs, and used.
+    let index = juku_asm::index(&dir.join("p.asm"), &Options::default());
+    assert_eq!(defined(&index, "ov"), [(NameKind::Segment, "p.asm".to_string(), 12)]);
+    assert_eq!(index.definitions.iter().find(|d| d.name == "ov").unwrap().value, Some(0x8000));
+    assert_eq!(used(&index, "ov", "p.asm"), [4]);
+
+    let e = error("segment_anon", "        segment s, reloc\n@:      nop\n        segment ~\n        jmp @-\n");
+    assert_eq!(e, "p.asm:4: @-: not that many anonymous labels before it in its scope\n          jmp @-");
+}
+
+#[test]
+fn segment_errors() {
+    let e = |test: &str, source: &str| error(test, source);
+    let line = |e: String| e.lines().next().unwrap().to_string();
+    let r = "        segment r, reloc\n";
+    let p = "        segment r, reloc page\n";
+    let cases = [
+        (format!("{r}x:      mvi a, x\n"), "p.asm:2: an address in r in a byte: relocs r cannot say how to move it"),
+        (format!("{r}x:      dw x * 2\n"), "p.asm:2: an address in r used otherwise than adding a number to it: relocs r cannot say how to move it"),
+        (format!("{r}x:      dw x + x\n"), "p.asm:2: an address in r used otherwise than adding a number to it: relocs r cannot say how to move it"),
+        (format!("{r}x:      mvi a, high(x)\n"), "p.asm:2: an address in r used otherwise than adding a number to it: relocs r cannot say how to move it"),
+        (format!("{p}x:      mvi a, x\n"), "p.asm:2: an address in r in a byte: only its high() moves with the page"),
+        (format!("{p}x:      dw high(x)\n"), "p.asm:2: an address in r used otherwise than adding a number to it: relocs r cannot say how to move it"),
+        (format!("{r}        org 5\n"), "p.asm:2: ORG in segment r, which is moved by bytes: it is assembled where it is in the image"),
+        (format!("{r}        align 4\n"), "p.asm:2: ALIGN in segment r, which is moved by bytes: a move would undo it"),
+        (format!("{r}        samepage\n        endsamepage\n"), "p.asm:2: SAMEPAGE in segment r, which is moved by bytes: a move would undo it"),
+        (format!("{p}        align 3\n"), "p.asm:2: ALIGN 3 in segment r, which is moved by pages: a move keeps only an alignment that divides 256"),
+        ("        segment r, at 100h\n        org 5\n".to_string(), "p.asm:2: ORG in segment r: AT says where it runs"),
+        ("        nop\n        segment r\n".to_string(), "p.asm:2: segment r has no kind: at address, reloc or reloc page, on one of its SEGMENT lines"),
+        (format!("{r}{r}"), "p.asm:2: r's kind given twice: give it on one of its SEGMENT lines only"),
+        (format!("r:      nop\n{r}"), "p.asm:2: r defined twice"),
+        (format!("{r}r:      nop\n"), "p.asm:2: r defined twice"),
+        (format!("{r}r       struct\n        ends\n"), "p.asm:2: r defined twice"),
+        (format!("{r}r       macro\n        endm\n"), "p.asm:2: r defined twice"),
+        ("        segment ~\n.x:     nop\n".to_string(), "p.asm:2: .x has no label to be under: after SEGMENT ~, put one above it"),
+        ("        segment ~, reloc\n".to_string(), "p.asm:1: ~ is the program's own segment: it takes no kind"),
+        ("        segment\n".to_string(), "p.asm:1: SEGMENT takes a name, or ~ for the program's own"),
+        ("        segment code, reloc\n".to_string(), "p.asm:1: code is a section's name, not a segment's"),
+        ("        segment r, frob\n".to_string(), "p.asm:1: a segment's kind is at address, reloc or reloc page, not frob"),
+        (format!("x:{r}"), "p.asm:1: SEGMENT takes no label: put it on the line after it"),
+        (format!("        rept 1\n{r}        endm\n"), "p.asm:2: SEGMENT in a macro, a REPT or a FOR: switch segments where the source shows it"),
+        (format!("{r}        relocs r\n"), "p.asm:2: relocs r in r itself: the table goes in another segment"),
+        ("        segment r, at 0\n        segment ~\n        relocs r\n".to_string(), "p.asm:3: r is not moved: relocs takes a segment that is reloc or reloc page"),
+        ("        nop\n        relocs ~\n".to_string(), "p.asm:2: relocs takes a segment that is moved: ~"),
+        (format!("{r}x:      nop\npt      struct\na       dw x\n        ends\n"), "p.asm:4: a struct's own value cannot be an address in a segment that is moved: give it where the struct is laid out"),
+        (format!("        nop\n        dw r\n{r}"), "p.asm:2: r is a segment, not a number: start(r) is where it starts"),
+        ("        nop\n        dw load(q)\n".to_string(), "p.asm:2: load() takes a section (code, const, data, bss) or a segment: q"),
+    ];
+    for (i, (source, want)) in cases.iter().enumerate() {
+        assert_eq!(line(e(&format!("segment_error{i}"), source)), *want, "{source}");
+    }
+    let e = error("segment_macro", &format!("m       macro\n{r}        endm\n        m\n"));
+    assert!(e.starts_with("p.asm:4: in m: "), "{e}");
+
+    // Allowed: an address of another segment, or a difference, in a byte;
+    // low() in a segment moved by pages; addresses as numbers in conditions.
+    program("segment_numbers", &format!("x:      nop\n{r}y:      mvi a, x\n        mvi a, y - $\n        if y > 5\n        endif\n        assert size(r) < 256\n"));
+    program("segment_low", &format!("{p}y:      mvi a, low(y)\n        cpi high(y) + 1\n"));
+}
+
 /// Every documented opcode once, in order, with its operands.
 #[test]
 fn opcodes() {
@@ -637,7 +798,7 @@ spare   sprite
     assert_eq!(e("struct_order", "        pt x=1, 2"), "p.asm:5: a value without its field's name after one with it\n          pt x=1, 2");
     assert_eq!(e("struct_bss", "        bss\n        pt 1"), "p.asm:6: a struct in BSS takes no values: it is reserved, not set\n          pt 1");
     assert_eq!(e("struct_number", "        db pt"), "p.asm:5: pt is a struct, not a number: size(pt) is its size\n          db pt");
-    assert_eq!(e("struct_size", "        db size(qq)"), "p.asm:5: size() takes a section (code, const, data, bss) or a struct: qq\n          db size(qq)");
+    assert_eq!(e("struct_size", "        db size(qq)"), "p.asm:5: size() takes a section (code, const, data, bss), a segment or a struct: qq\n          db size(qq)");
     let e = error("struct_kind", "pt      struct\nx       dd 0\n        ends\n");
     assert_eq!(e, "p.asm:2: a field is DB, DW, DS or a struct: dd\n  x       dd 0");
     let e = error("struct_ends", "pt      struct\nx       db 0\n");
@@ -751,7 +912,7 @@ after:  nop
 
     assert_eq!(error("section_operands", "        data 5\n"), "p.asm:1: DATA takes no operands\n          data 5");
     let e = error("section_name", "        dw size(text)\n");
-    assert_eq!(e, "p.asm:1: size() takes a section (code, const, data, bss) or a struct: text\n          dw size(text)");
+    assert_eq!(e, "p.asm:1: size() takes a section (code, const, data, bss), a segment or a struct: text\n          dw size(text)");
 }
 
 /// Anonymous labels: `@:`, found by `@-` and `@+`, one sign more for each

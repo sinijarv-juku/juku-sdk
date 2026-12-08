@@ -63,12 +63,9 @@ pub(crate) fn encode(asm: &mut Assembler, mn: &str, ops: &[&str]) -> Result<(Vec
     let mut bytes = vec![code as i64];
     match op.data {
         Data::None => {}
-        Data::Byte => {
-            let v = asm.ev(ops[count])?;
-            bytes.push(asm.byte(v)?);
-        }
+        Data::Byte => bytes.push(asm.byte_at(ops[count], 1)?),
         Data::Word => {
-            let v = asm.ev(ops[count])? & 0xFFFF;
+            let v = asm.word_at(ops[count], 1)?;
             bytes.extend([v & 0xFF, v >> 8]);
         }
     }

@@ -77,9 +77,10 @@ greeting:
   ```
 - Numbers: `123`, `0ffh`, `1010b`, `12d`, `'c'`. Expressions use `+ - * / %
   & | ^ << >>`, `== != < > <= >=` (1 or 0), parentheses, unary `- ~ !`,
-  `high(x)`, `low(x)`, `start(s)`, `end(s)` and `size(s)` of a section
-  (below), `size(t)` of a struct or a union (below), and `$` for the
-  current address. Division rounds down, and by 0 is 0.
+  `high(x)`, `low(x)`, `start(s)`, `end(s)` and `size(s)` of a section or a
+  segment and `load(s)` of a segment (below), `size(t)` of a struct or a
+  union (below), and `$` for the current address. Division rounds down,
+  and by 0 is 0.
 - Directives:
 
   | | |
@@ -102,6 +103,8 @@ greeting:
   | `include 'file' [as name] [(name, ...)]`, `incbin 'file'` | see below |
   | `assert expr[, 'message']` | |
   | `code`, `const`, `data`, `bss` | go on in that section (below) |
+  | `segment name[, kind]`, `segment ~` | go on in that segment (below) |
+  | `relocs name` | what to change to move a segment (below) |
 
 - A name can be used above its definition, whatever it depends on. Of a
   source's errors, the one reported is the first in it, so an `assert`
@@ -182,13 +185,13 @@ list_end: ds 1                  ; mvi h, high(list)
 - To start the lines at an alignment as well, put `align` before
   `samepage`.
 
-## Segments (planned)
+## Segments
 
-Not built yet: a sketch of segments, for code that a program copies or
-moves before it runs. A segment has its own `code`, `const`, `data` and
-`bss`, as the program has, and either runs at an address other than its
-place in the image or is moved when the program runs, with a table of
-what to change. Its lines can come from any file.
+Segments are for code that a program copies or moves before it runs. A
+segment has its own `code`, `const`, `data` and `bss`, as the program
+has, and either runs at an address other than its place in the image or
+is moved when the program runs, with a table of what to change. Its lines
+can come from any file.
 
 ```asm
         include 'rombios.inc' as rb
@@ -236,16 +239,16 @@ count:  ds 1
 ```
 
 - The program itself is a segment, `~`. `code`, `const`, `data` and `bss`
-  go on in that section of the segment the source is in, as now.
+  go on in that section of the segment the source is in.
 - `segment name, kind` goes on in the segment `name`, in the section where
   it was left, `code` at first; a name not used before makes a segment.
   `segment ~` goes back to the program's own; `segment` with no name is
-  an error. The kind, `at
-  address`, `reloc` or `reloc page` (below), is given on one of the
-  segment's `segment` lines, anywhere in the program: none, or a second
-  one, is an error.
+  an error, and so is a label on the line. The kind, `at address`,
+  `reloc` or `reloc page` (below), is given on one of the segment's
+  `segment` lines, anywhere in the program: none, or a second one, is an
+  error.
 - After an `include`, the includer goes on in the segment and section it
-  was in, as it does with sections now.
+  was in, as it does with sections.
 - A segment's sections are laid out as the program's are: `code`, `const`
   and `data` one after the other, then `bss`, which is memory only. In
   the image, the segments' bytes come after the program's `data`, in the
@@ -254,26 +257,29 @@ count:  ds 1
 - `start()`, `end()` and `size()` of a segment's name take in all four of
   its sections, `bss` too; of `resident.code` and the others, one section.
   The bytes to copy are those from `start(resident)` up to
-  `start(resident.bss)`. `load(s)` is where a segment's bytes are in the
-  image: the same as `start(s)`, but for a segment `at` an address.
+  `start(resident.bss)`. `load()` of a segment or one of its sections is
+  where its bytes are in the image: the same as `start()`, but for a
+  segment `at` an address.
 - `~` stands for the program's own segment where a segment's name can
   stand: `segment ~`, `start(~)`, `end(~)` and `size(~)`, which take in
   its four sections, as a segment's name does (`assert end(~) <= 0a400h`).
   Its sections keep their names, `start(bss)` and `size(code)`, and there
   is no `~.bss`: it would read as `~` (NOT) of a local label `.bss`.
-  Anywhere else `~` is NOT, as now, and NOT needs a value after it, so `~`
+  Anywhere else `~` is NOT, which needs a value after it, so `~`
   alone cannot be taken for it.
 - A segment's name is a name as a label's is, under the namespaces
-  around it: a label of the same name is an error.
-- Labels are named as they are now, whichever segment they are in: `count`
-  above is `count`, not `resident.count`.
+  around it, with no dot: a label, a struct or a macro of the same name is
+  an error, and so is a section's name. Used where a number is needed, it
+  is an error too: `start(resident)` is where it starts.
+- Labels are named as anywhere else, whichever segment they are in:
+  `count` above is `count`, not `resident.count`.
 - A `segment` line ends the scope of local labels. A local label after it,
   before the next label, is under the segment's name: `.next` above is
   `resident.next`. After `segment ~`, such a label is an error: `~` is
   not a name that labels can be under. `@-` and `@+` do not reach
   across a `segment` line, as they do not across a label.
 - In an included file, a `segment` line ends the scope in that file only:
-  after the `include`, the includer goes on in its own scope, as now.
+  after the `include`, the includer goes on in its own scope.
 - A `segment` line in the body of a macro, a `rept` or a `for` is an
   error, wherever the body is used: switching segments is written where it
   can be seen, and a macro cannot end its caller's scope. In an `if` it is
@@ -298,9 +304,9 @@ read_dir:
 
 - `segment name, at address` runs at `address`, which is known when the
   program is assembled: its `code` starts there, and its `const`, `data`
-  and `bss` follow it. Its bytes are laid out with the other segments';
-  the program copies them from `load(name)` to `start(name)` before it
-  runs them.
+  and `bss` follow it. The address can be a label's, above or below. Its
+  bytes are laid out with the other segments'; the program copies them
+  from `load(name)` to `start(name)` before it runs them.
 - Its labels and `$` are the addresses it runs at. `align` and `samepage`
   align and keep in a page those addresses, which is what the code relies
   on; the padding is in the image with the rest.
@@ -314,8 +320,9 @@ read_dir:
 ### Moved when it runs
 
 - `segment name, reloc` is a segment a program can move to any address
-  when it runs. It is assembled where it is in the image, and its `bss`
-  after its `data`, where nothing of the image is.
+  when it runs. It is assembled where it is in the image, with its `bss`
+  after its `data`: memory only, where the next segment's bytes or the
+  program's `bss` can be until it is moved.
 - `relocs name`, in any section of another segment, above or below,
   places its table: a word for each word in the segment's `code`, `const`
   and `data` that holds an address in the segment, `bss` included, the
@@ -326,19 +333,25 @@ read_dir:
 - The table has no end mark, as 0 is an offset like any other: a segment
   can start with a word that holds an address in it. Its length comes from
   labels around it: `(moved_end - moved) / 2` words above.
-- An address in the segment is a label in it, or `$` in it, plus or minus
-  a number, also through an `equ`: `jmp answer`, `dw resident.next`, `lxi
-  h, count`. The difference of two of them is a number, and so is any other
-  label: `call rb.tto`, `mvi b, size(resident)` and `jmp 0` stay as they
-  are. An address outside the segment keeps its value when it is moved,
+- An address in the segment is a label in it, `$` in it, or `start()`,
+  `end()` or `load()` of it or of one of its sections, plus or minus a
+  number, also through an `equ` or a `set`: `jmp answer`, `dw
+  resident.next`, `lxi h, count`. The difference of two of them is a
+  number, and so is any other label: `call rb.tto`, `mvi b, size(resident)`
+  and `jmp 0` stay as they are. An address outside the segment keeps its value when it is moved,
   even one into the program that put it there, and a label in it used
   from another segment is the address it was assembled at
   (`shld resident.next+1` above).
 - Its addresses are in the table only where the code holds them whole, as
   a word. A line that puts one in a byte (`db`, `mvi`, `high()`, `low()`,
   `cpi`) or uses it otherwise than adding a number (`* 2`, `>> 8`, `&
-  0ff00h`) is an error, which names the line: the table cannot say how to
-  move it.
+  0ff00h`), or as `ds`'s fill, is an error, which names the line: the
+  table cannot say how to move it.
+- A struct's own values, in its definition, are numbers: one that is an
+  address in a moved segment is an error. Give it where the struct is laid
+  out, as a value of the line: that one is moved with the rest.
+- A `cstr()` string used in a segment is at the end of that segment's
+  `const`, and so moves with it.
 - Conditions, `assert` and `ds` counts use the addresses as assembled:
   `assert size(resident) < 256` works as anywhere.
 - It takes no `align` or `samepage`, which a move by any number of bytes
@@ -385,8 +398,9 @@ buffer: ds 128                  ; not in the file: the header's bytes 4-5
   of an address in a byte are errors, as in a `reloc` segment.
 - It need not start on a page. To be moved by pages, it is usually
   assembled at one, with an `org` at its start, as CP/M 3's PRL files are
-  at 100h. `align` up to 256 and `samepage` are allowed in it, as a move by
-  whole pages keeps them.
+  at 100h; with an `org`, its bytes are at that address in the image too.
+  `samepage` and `align` to a number that divides 256 are allowed in it,
+  as a move by whole pages keeps them.
 - A PRL file is the image from 0: the header in the program's `code`, the
   segment's `code`, `const` and `data` from 100h, and the bitmap in the
   program's `const` after them. In the header, bytes 1-2 are the length
@@ -426,9 +440,8 @@ are made. They would come with a way to turn them off.
 
 ### Debugging
 
-The debug information becomes version 3, with the program's segments in
-it, so that a debugger can tell which segment is in memory where they
-run:
+The debug information, version 3, has the program's segments in it, so
+that a debugger can tell which segment is in memory where they run:
 
 ```json
 "segments": [
@@ -445,17 +458,13 @@ run:
   listing has them: those it runs at for a segment `at` an address, those
   it was assembled at for a `reloc` one.
 - A segment `at` an address is in memory when the bytes at its `start()`
-  are its bytes in the image. A debugger shows its lines and names its
-  labels only then: before the program has copied it, its addresses are
-  shown as the bytes that are there. Where two segments run at the same
-  addresses, as overlays do, it is the one whose bytes are there, and a
-  breakpoint on a line of the other does not stop the program.
-- A `reloc` segment is shown where it was assembled. When the program has
-  moved it, a debugger does not follow it.
-- juku-emu's debug server reads version 3 only; its loader
-  (`debugger/dap/src/info.rs`) and its spec (§12.6) change with the
-  format, and its tests get a program with two segments at the same
-  address.
+  are its bytes in the image: a debugger can show its lines and name its
+  labels then, and before the program has copied it show its addresses as
+  the bytes that are there. Where two segments run at the same addresses,
+  as overlays do, the one in memory is the one whose bytes are there.
+- A moved segment's lines and labels are at the addresses it was
+  assembled at: once the program has moved it, they are not where it
+  runs.
 
 ## Structs
 
@@ -642,7 +651,8 @@ main:   pushr b, d, h
           endm
   ```
 - `cstr('text'[, byte, ...])` puts the string and a 0 after it at the end
-  of `const`, and is its address. Each string is there once, and one that
+  of `const`, the segment's in a segment (Segments, above), and is its
+  address. Each string is there once, and one that
   ends another, as `'lo'` ends `'Hello'`, is in that one. The listing shows
   them after the rest, each at its first use.
 - With `opt on`, the default, an expansion leaves out a `mov` of a
@@ -768,23 +778,25 @@ the symbol, whichever file defines it.
 ## Outputs
 
 - **Image** (`<out.bin>`): the bytes from the load address to the last one
-  made, with 00h in the gaps: `code`, `const` and `data`.
+  made, with 00h in the gaps: `code`, `const` and `data`, and the
+  segments' after them.
 - **Listing** (`-l`): each line's address, its first four bytes and, for an
   instruction, its cycle count (the taken count for a conditional call or
   return), then the line.
 - **Symbols** (`-s`): every label, constant and struct's field as `name
   1234`, in hex, in order of name (upper case first): not a `set` or a
   macro expansion's own labels.
-- **Debug information** (`-g`), in JSON, version 2. For the program above,
+- **Debug information** (`-g`), in JSON, version 3. For the program above,
   as `hello.asm`, assembled to `hello.bin`:
 
   ```json
   {
-    "version": 2,
+    "version": 3,
     "image": "hello.bin",
     "load": 256,
     "size": 26,
     "entry": 256,
+    "segments": [],
     "files": ["hello.asm"],
     "lines": [
       [256,0,5,3,1,1,1,1,1,1,1,3,1,1,1,3]
@@ -802,6 +814,8 @@ the symbol, whichever file defines it.
   ```
 
   - Paths are relative to the `.dbg` file.
+  - `segments` has a row for each of the program's segments, `~` aside
+    (Segments, Debugging, above).
   - `lines` says which source line each instruction came from: what a
     debugger needs to stop at a line and to show where the program is.
     Only instructions are in it; `data` has the rest. A row is a run of

@@ -6,14 +6,18 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::expr::{Rel, Val};
 use crate::headers::{PREFIX, header};
 use crate::macros::{self, Macro, Macros, Values};
 use crate::{encode, expr, path};
 
 mod index;
+mod segments;
 mod structs;
 pub use index::{Definition, Include, Index, NameKind, Placed, Use, index};
 use index::Record;
+pub(crate) use segments::SegKind;
+use segments::{Laid, OWN, Seg, SegmentRow};
 use structs::Struct;
 
 /// An error in the source, or a file that could not be read. Once placed,
@@ -129,6 +133,8 @@ pub struct Program {
     /// The size of each label a struct laid out names: what a watchpoint
     /// on it watches.
     pub(crate) sizes: HashMap<String, i64>,
+    /// The segments, `~` aside, in the order of the image.
+    pub(crate) segments: Vec<SegmentRow>,
 }
 
 /// The sections, in the order they are laid out, each where the one before
@@ -216,20 +222,28 @@ impl Values for Assembler {
         known
     }
 
-    fn cstr(&mut self, bytes: Vec<u8>) -> Result<i64> {
+    /// The string's address at the end of the segment's CONST: in a moved
+    /// segment, from where the segment starts, so that it moves with it.
+    fn cstr(&mut self, bytes: Vec<u8>) -> Result<String> {
         if self.strict {
             return Err(Error::new("not known yet"));
         }
-        if !self.cstrs.iter().any(|c| c.0 == bytes) {
+        let segment = self.segment;
+        if !self.cstrs.iter().any(|c| c.0 == bytes && c.3 == segment) {
             let (path, line) = self.at.clone().unwrap_or_else(|| (self.path.clone(), 0));
-            self.cstrs.push((bytes.clone(), path, line));
+            self.cstrs.push((bytes.clone(), path, line, segment));
         }
-        match self.last_pool.as_ref().and_then(|pool| pool.get(&bytes)) {
-            Some(&addr) => Ok(addr),
+        let name = self.segs[segment].name.clone();
+        match self.last_pool.as_ref().and_then(|pool| pool.get(&(name.clone(), bytes))) {
+            Some(&addr) if self.segs[segment].kind().moved() => {
+                let start = self.bound(0, segment, None, false).v;
+                Ok(format!("(start({CALLERS}{name}) + {})", addr - start))
+            }
+            Some(&addr) => Ok(addr.to_string()),
             None if self.last_pass => Err(Error::new("a cstr() string never settles at an address")),
             None => {
                 self.unresolved = true;
-                Ok(0)
+                Ok("0".to_string())
             }
         }
     }
@@ -260,20 +274,32 @@ pub(crate) struct Assembler {
     files: usize,
     scopes: usize,
     /// The anonymous labels defined in this pass, in order: their file and
-    /// scope, and address. And those of the pass before, which `@+` finds.
-    anons: Vec<((usize, usize), i64)>,
-    last_anons: Vec<((usize, usize), i64)>,
+    /// scope, address, and segment if it is moved. And those of the pass
+    /// before, which `@+` finds.
+    anons: Vec<((usize, usize), i64, Option<usize>)>,
+    last_anons: Vec<((usize, usize), i64, Option<usize>)>,
     defined: HashSet<String>,
-    /// The section being assembled (SECTIONS), and each one's address: the
-    /// current one's is `here`.
+    /// The segments of this pass, the program's own first, and the one
+    /// being assembled; the section being assembled in it (SECTIONS), whose
+    /// address is `here`.
+    segs: Vec<Seg>,
+    segment: usize,
     section: usize,
-    heres: [i64; 4],
-    /// Where each section starts in this pass, unless an ORG moves it.
-    initial: [i64; 4],
-    /// The lowest and highest address each one has a label or a byte at.
-    extents: [Option<(i64, i64)>; 4],
-    /// Each one's start and end in the pass before.
-    last_bounds: Option<[(i64, i64); 4]>,
+    /// How many segments the source has named so far in this pass.
+    seen: usize,
+    /// The segments as the pass before laid them out, and the RELOCS table
+    /// of each one that is moved.
+    last_layout: Option<Vec<Laid>>,
+    last_tables: HashMap<String, Vec<u8>>,
+    /// The addresses of moved segments in each symbol's value, kept from
+    /// pass to pass.
+    rels: HashMap<String, Rel>,
+    /// The bytes of the line being assembled that RELOCS is to change.
+    marks: Vec<usize>,
+    /// How many REPT and FOR bodies the line is in.
+    loops: usize,
+    /// A struct's own values are being worked out.
+    in_struct: bool,
     /// The macros defined so far in this pass, and the names of those of the
     /// pass before.
     macros: Macros,
@@ -301,9 +327,10 @@ pub(crate) struct Assembler {
     /// For CONST(): a name must be defined already in this pass.
     pub strict: bool,
     /// The strings CSTR() asked for in this pass, in order, with the line of
-    /// the first; and where each was in CONST in the pass before.
-    cstrs: Vec<(Vec<u8>, Rc<str>, usize)>,
-    last_pool: Option<HashMap<Vec<u8>, i64>>,
+    /// the first and the segment; and where each was in its segment's CONST
+    /// in the pass before.
+    cstrs: Vec<(Vec<u8>, Rc<str>, usize, usize)>,
+    last_pool: Option<HashMap<(String, Vec<u8>), i64>>,
     /// The file and line being assembled.
     at: Option<(Rc<str>, usize)>,
     /// How many INCLUDEs the line is in.
@@ -371,11 +398,16 @@ impl Assembler {
             anons: Vec::new(),
             last_anons: Vec::new(),
             defined: HashSet::new(),
+            segs: Vec::new(),
+            segment: 0,
             section: 0,
-            heres: [0; 4],
-            initial: [0; 4],
-            extents: [None; 4],
-            last_bounds: None,
+            seen: 0,
+            last_layout: None,
+            last_tables: HashMap::new(),
+            rels: HashMap::new(),
+            marks: Vec::new(),
+            loops: 0,
+            in_struct: false,
             macros: HashMap::new(),
             last_macros: HashSet::new(),
             callers: Vec::new(),
@@ -429,7 +461,7 @@ impl Assembler {
     /// The value of the symbol `name`, qualified: looked for in the
     /// innermost frame, then in each one around it, then as it is. A name
     /// SET gives a value is known only once it has one in this pass.
-    pub fn lookup(&mut self, name: &str) -> Result<Option<i64>> {
+    pub fn lookup(&mut self, name: &str) -> Result<Option<(i64, Rel)>> {
         let found = (0..=self.frames.len()).rev().map(|depth| self.full(name, depth)).find(|n| self.symbols.contains_key(n));
         let Some(full) = found else {
             return Ok(None);
@@ -444,17 +476,17 @@ impl Assembler {
                 return Err(Error::new(format!("{name} is used before it is set")));
             }
             self.unresolved = true;
-            return Ok(Some(0));
+            return Ok(Some((0, Rel::default())));
         }
         self.note_use(&full);
-        Ok(Some(self.symbols[&full]))
+        Ok(Some((self.symbols[&full], self.rels.get(&full).cloned().unwrap_or_default())))
     }
 
     /// The address of the anonymous label `n` away in this file and scope:
     /// `@-` is -1, the last one before this line or on it; `@+` is 1, the
     /// next one after it. Before the last pass one not found is 0, and
     /// notes that the pass has one.
-    pub fn anon(&mut self, n: i64) -> Result<i64> {
+    pub fn anon(&mut self, n: i64) -> Result<Val> {
         let key = (self.file, self.scope_id);
         let found = if n < 0 {
             self.anons.iter().rev().filter(|a| a.0 == key).nth((-n - 1) as usize)
@@ -462,7 +494,7 @@ impl Assembler {
             self.last_anons.iter().skip(self.anons.len()).filter(|a| a.0 == key).nth((n - 1) as usize)
         };
         match found {
-            Some(&(_, addr)) => Ok(addr),
+            Some(&(_, addr, seg)) => Ok(Val { v: addr, rel: seg.map(Rel::of).unwrap_or_default() }),
             None if self.last_pass => {
                 let (sign, way) = if n < 0 { ("-", "before") } else { ("+", "after") };
                 let reference = format!("@{}", sign.repeat(n.unsigned_abs() as usize));
@@ -470,30 +502,9 @@ impl Assembler {
             }
             None => {
                 self.unresolved = true;
-                Ok(0)
+                Ok(Val::default())
             }
         }
-    }
-
-    /// START, END or SIZE (`what` 0, 1, 2) of section `section`, as the
-    /// pass before laid it out; in the first pass 0, and noted.
-    pub fn bound(&mut self, what: usize, section: usize) -> i64 {
-        match self.last_bounds {
-            Some(bounds) => {
-                let (start, end) = bounds[section];
-                [start, end, end - start][what]
-            }
-            None => {
-                self.unresolved = true;
-                0
-            }
-        }
-    }
-
-    /// Each section's start and end in this pass: from its lowest label or
-    /// byte to past its highest, or where it would start if it has none.
-    fn bounds(&self) -> [(i64, i64); 4] {
-        std::array::from_fn(|s| self.extents[s].unwrap_or((self.initial[s], self.initial[s])))
     }
 
     /// The program assembled, from main file `path`.
@@ -512,39 +523,41 @@ impl Assembler {
             spans: self.spans,
             reserved: self.reserved,
             sizes: self.sizes,
+            segments: segments::rows(self.last_layout.as_deref().unwrap_or_default()),
         })
     }
 
     fn run(&mut self) -> Result<()> {
         for _ in 0..10 {
             self.last_pass = false;
-            let before = (self.symbols.clone(), self.last_bounds, self.last_pool.clone());
+            let before = (self.symbols.clone(), self.last_layout.clone(), self.last_pool.clone(), self.last_tables.clone(), self.rels.clone());
             self.unresolved = false;
             self.pass()?;
-            let after = (&self.symbols, self.last_bounds, &self.last_pool);
-            if after == (&before.0, before.1, &before.2) && self.anons == self.last_anons && !self.unresolved {
+            let after = (&self.symbols, &self.last_layout, &self.last_pool, &self.last_tables, &self.rels);
+            if after == (&before.0, &before.1, &before.2, &before.3, &before.4) && self.anons == self.last_anons && !self.unresolved {
                 break;
             }
         }
         self.last_pass = true;
-        let before = self.last_bounds;
+        let before = self.last_layout.clone();
         self.pass()?;
-        if self.last_bounds != before {
+        if self.last_layout != before {
             return Err(Error::new(format!("{}: the sections never settle: where one starts depends on itself", path::shown(&self.path))));
         }
         Ok(())
     }
 
-    /// Goes on in section `section`, where it was left.
+    /// Goes on in section `section` of the segment, where it was left.
     fn switch(&mut self, section: usize) {
-        self.heres[self.section] = self.here;
+        let seg = &mut self.segs[self.segment];
+        seg.heres[self.section] = self.here;
         self.section = section;
-        self.here = self.heres[section];
+        self.here = seg.heres[section];
     }
 
     /// Notes a label or `len` bytes at `addr` in the current section.
     fn place(&mut self, addr: i64, len: i64) {
-        let e = &mut self.extents[self.section];
+        let e = &mut self.segs[self.segment].extents[self.section];
         *e = Some(match *e {
             Some((lo, hi)) => (lo.min(addr), hi.max(addr + len)),
             None => (addr, addr + len),
@@ -558,12 +571,9 @@ impl Assembler {
         self.listing.clear();
         self.org = None;
         // Each section after the one before, as the pass before laid it out.
-        let last = self.last_bounds.unwrap_or_default();
-        self.initial = std::array::from_fn(|s| if s == 0 { 0 } else { last[s - 1].1 });
-        self.heres = self.initial;
-        self.extents = [None; 4];
-        self.section = 0;
-        self.here = 0;
+        self.start_segments();
+        self.marks.clear();
+        (self.loops, self.in_struct) = (0, false);
         self.scope.clear();
         self.frames.clear();
         (self.file, self.scope_id, self.files, self.scopes) = (0, 0, 0, 0);
@@ -588,48 +598,55 @@ impl Assembler {
             self.unresolved = true;
         }
         self.place_strings()?;
-        self.last_bounds = Some(self.bounds());
+        self.end_segments()?;
         // A name this pass did not define is gone: the next pass does not
         // find it as the one before left it.
         let defined = &self.defined;
         self.symbols.retain(|name, _| defined.contains(name));
         self.kinds.retain(|name, _| defined.contains(name));
+        self.rels.retain(|name, _| defined.contains(name));
         let structs = &self.structs_defined;
         self.structs.retain(|name, _| structs.contains(name));
         self.pass_done = true;
         Ok(())
     }
 
-    /// Puts the strings CSTR() asked for at the end of CONST, each once.
+    /// Puts the strings CSTR() asked for at the end of each segment's
+    /// CONST, each once.
     fn place_strings(&mut self) -> Result<()> {
-        if self.cstrs.is_empty() {
-            self.last_pool = None;
-            return Ok(());
+        let mut pool = HashMap::new();
+        for segment in 0..self.segs.len() {
+            let cstrs: Vec<_> = self.cstrs.iter().filter(|c| c.3 == segment).cloned().collect();
+            if cstrs.is_empty() {
+                continue;
+            }
+            self.enter(segment);
+            self.switch(CONST);
+            let base = self.here;
+            let strings: Vec<Vec<u8>> = cstrs.iter().map(|c| c.0.clone()).collect();
+            let (bytes, offsets) = macros::pool(&strings);
+            // A line of the listing for each string laid out, at its first
+            // use: not those inside another one.
+            let mut laid: Vec<(i64, usize)> = (0..strings.len())
+                .filter(|&i| !strings.iter().any(|t| t.len() > strings[i].len() && t.ends_with(&strings[i])))
+                .map(|i| (offsets[&strings[i]], i))
+                .collect();
+            laid.sort();
+            for (o, i) in laid {
+                let (s, path, line, _) = cstrs[i].clone();
+                self.here = base + o;
+                self.at = Some((path, line));
+                let raw = format!("        db {}   ; cstr", macros::shown(&s));
+                self.emit(s.iter().map(|&b| b as i64).collect(), &raw, None)?;
+            }
+            self.here = base + bytes.len() as i64;
+            self.at = None;
+            let name = self.segs[segment].name.clone();
+            pool.extend(offsets.into_iter().map(|(s, o)| ((name.clone(), s), base + o)));
         }
-        self.switch(CONST);
-        let base = self.here;
-        let strings: Vec<Vec<u8>> = self.cstrs.iter().map(|c| c.0.clone()).collect();
-        let (bytes, offsets) = macros::pool(&strings);
-        // A line of the listing for each string laid out, at its first use:
-        // not those inside another one.
-        let mut laid: Vec<(i64, usize)> = (0..strings.len())
-            .filter(|&i| !strings.iter().any(|t| t.len() > strings[i].len() && t.ends_with(&strings[i])))
-            .map(|i| (offsets[&strings[i]], i))
-            .collect();
-        laid.sort();
-        for (o, i) in laid {
-            let (s, path, line) = self.cstrs[i].clone();
-            self.here = base + o;
-            self.at = Some((path, line));
-            let raw = format!("        db {}   ; cstr", macros::shown(&s));
-            self.emit(s.iter().map(|&b| b as i64).collect(), &raw, None)?;
-        }
-        self.here = base + bytes.len() as i64;
-        self.at = None;
-        self.last_pool = Some(offsets.into_iter().map(|(s, o)| (s, base + o)).collect());
+        self.last_pool = (!pool.is_empty()).then_some(pool);
         Ok(())
     }
-
 
     fn source(&mut self, path: Rc<str>) -> Result<()> {
         let open = || self.sources.get(&path::absolute(Path::new(&*path))).cloned();
@@ -690,6 +707,7 @@ impl Assembler {
     /// to go on with.
     fn statement(&mut self, lines: &[Line], i: usize, conds: &mut Vec<([bool; 3], usize)>) -> Result<usize> {
         let written = (lines[i].path.clone(), lines[i].number);
+        self.marks.clear();
         self.shown_at = Some(self.call.clone().unwrap_or_else(|| written.clone()));
         self.written_at = Some(written);
         let active = conds.iter().all(|c| c.0[0]);
@@ -742,9 +760,10 @@ impl Assembler {
             if count > 0x10000 {
                 return Err(Error::new(format!("REPT {count}: more times than memory has bytes")));
             }
-            for _ in 0..count {
-                self.block(&lines[i + 1..end - 1])?;
-            }
+            self.loops += 1;
+            let done = (0..count).try_for_each(|_| self.block(&lines[i + 1..end - 1]));
+            self.loops -= 1;
+            done?;
             return Ok(end);
         } else if word == "FOR" {
             return self.for_loop(lines, i, line);
@@ -755,14 +774,15 @@ impl Assembler {
             let (name, frame) = include_operands(after_chars(text, 7))?;
             let path = self.find(&line.path, name, true);
             self.note_include(&path, frame.as_ref().map(|f| f.prefix.as_str()));
-            // The includer goes on in its own section, and its scope: the
-            // file's labels are not its.
-            let section = self.section;
+            // The includer goes on in its own segment and section, and its
+            // scope: the file's labels are not its.
+            let (segment, section) = (self.segment, self.section);
             let scope = (std::mem::take(&mut self.scope), self.scope_id);
             let Some(frame) = frame else {
                 let done = self.source(path);
                 (self.scope, self.scope_id) = scope;
                 done?;
+                self.enter(segment);
                 self.switch(section);
                 return Ok(i + 1);
             };
@@ -771,6 +791,7 @@ impl Assembler {
             let frame = self.frames.pop().expect("pushed");
             (self.scope, self.scope_id) = scope;
             done?;
+            self.enter(segment);
             self.switch(section);
             if self.last_pass
                 && let Some(n) = frame.only.iter().find(|n| {
@@ -836,7 +857,7 @@ impl Assembler {
             }
             let end = self.block_end(lines, i)?;
             let full = self.defining(name);
-            if self.macros.contains_key(&full) || self.structs_defined.contains(&full) {
+            if self.macros.contains_key(&full) || self.structs_defined.contains(&full) || self.is_segment(&full) {
                 return Err(Error::new(format!("{full} defined twice")));
             }
             let m = Macro::new(full.clone(), rest, lines[i + 1..end - 1].to_vec(), self.frames.clone())?;
@@ -931,12 +952,14 @@ impl Assembler {
         }
         let end = self.block_end(lines, i)?;
         self.note(&line.raw);
-        for item in macros::list(list) {
+        self.loops += 1;
+        let done = macros::list(list).into_iter().try_for_each(|item| {
             let binding = [(name.to_string(), item)];
             let body: Vec<Line> = lines[i + 1..end - 1].iter().map(|l| Line { raw: macros::substitute(&l.raw, &binding), ..l.clone() }).collect();
-            self.block(&body)?;
-        }
-        Ok(end)
+            self.block(&body)
+        });
+        self.loops -= 1;
+        done.map(|()| end)
     }
 
     /// The file an INCLUDE (`headers`) or INCBIN of `name` in file `from`
@@ -980,6 +1003,11 @@ impl Assembler {
     }
 
     pub fn ev(&mut self, text: &str) -> Result<i64> {
+        self.ev_val(text).map(|v| v.v)
+    }
+
+    /// The value of `text`, with the addresses of moved segments in it.
+    pub fn ev_val(&mut self, text: &str) -> Result<Val> {
         let text = macros::functions(text, self)?;
         expr::eval(&text, self)
     }
@@ -1017,11 +1045,14 @@ impl Assembler {
         check_caller(label, self.depth)?;
         self.place(self.here, 0);
         if label == "@:" {
-            self.anons.push(((self.file, self.scope_id), self.here));
+            self.anons.push(((self.file, self.scope_id), self.here, self.moved_segment()));
             return Ok(());
         }
         if name_len(label) != label.len() {
             return Err(Error::new(format!("not a name: {label}")));
+        }
+        if label.starts_with('.') && !label.starts_with("..") && self.scope == OWN {
+            return Err(Error::new(format!("{label} has no label to be under: after SEGMENT ~, put one above it")));
         }
         if !label.starts_with('.') {
             self.scope = label.to_string();
@@ -1049,6 +1080,14 @@ impl Assembler {
         if kind != SymbolKind::Set && self.last_pass && self.symbols.get(&name).is_some_and(|&v| v != value) {
             return Err(Error::new(format!("{name} never settles: its value depends on itself")));
         }
+        if self.is_segment(&name) {
+            return Err(Error::new(format!("{name} defined twice")));
+        }
+        // A label in a moved segment is an address in it.
+        match self.moved_segment().filter(|_| kind == SymbolKind::Label) {
+            Some(s) => self.rels.insert(name.clone(), Rel::of(s)),
+            None => self.rels.remove(&name),
+        };
         let noted = match kind {
             SymbolKind::Label => NameKind::Label,
             SymbolKind::Equ => NameKind::Equ,
@@ -1083,6 +1122,14 @@ impl Assembler {
         if start + len > 0x10000 {
             return Err(Error::new(format!("past FFFFh, the end of memory: {len} bytes at {start:04X}h")));
         }
+        let marks = std::mem::take(&mut self.marks);
+        // A segment that runs elsewhere has its bytes where it is in the
+        // image.
+        let offset = self.segs[self.segment].offset;
+        if self.section != BSS && start + offset + len > 0x10000 {
+            let at = start + offset;
+            return Err(Error::new(format!("past FFFFh, the end of the image: {len} bytes at {at:04X}h, {start:04X}h where it runs")));
+        }
         self.place(start, len);
         self.note_placed(start, len, cycles);
         if self.section == BSS {
@@ -1098,8 +1145,9 @@ impl Assembler {
         }
         let bytes: Vec<u8> = data.iter().map(|&b| b as u8).collect();
         for (i, &b) in bytes.iter().enumerate() {
-            self.out.insert(start + i as i64, b);
+            self.out.insert(start + offset + i as i64, b);
         }
+        self.segs[self.segment].moved.extend(marks.into_iter().map(|m| start + m as i64));
         if let Some((path, line)) = &self.at
             && len > 0
         {
@@ -1145,6 +1193,13 @@ impl Assembler {
             return if mnemonic == "SAMEPAGE" { self.same_page(raw) } else { self.end_same_page(raw) };
         }
 
+        if mnemonic == "SEGMENT" {
+            if label.is_some() || anonymous.is_some() {
+                return Err(Error::new("SEGMENT takes no label: put it on the line after it"));
+            }
+            return self.segment_line(operands, raw);
+        }
+
         if mnemonic == "EQU" || mnemonic == "SET" {
             let label = label.ok_or_else(|| Error::new(format!("{mnemonic} needs a name")))?;
             check_caller(label, self.depth)?;
@@ -1156,10 +1211,13 @@ impl Assembler {
                 self.note(raw);
                 return Ok(());
             }
-            let value = self.ev(operands)?;
+            let value = self.ev_val(operands)?;
             let kind = if mnemonic == "SET" { SymbolKind::Set } else { SymbolKind::Equ };
-            self.define(name.clone(), value, kind)?;
+            self.define(name.clone(), value.v, kind)?;
             self.texts.remove(&name);
+            if !value.rel.is_plain() {
+                self.rels.insert(name, value.rel);
+            }
             self.note(raw);
             return Ok(());
         }
@@ -1207,6 +1265,14 @@ impl Assembler {
             "ORG" | "ALIGN" if self.same.is_some() => {
                 return Err(Error::new(format!("{mnemonic} inside SAMEPAGE: the block's size must not depend on where it is")));
             }
+            "ORG" if matches!(self.seg_kind(self.segment), SegKind::At(_)) => {
+                return Err(Error::new(format!("ORG in segment {}: AT says where it runs", self.segs[self.segment].name)));
+            }
+            "ORG" | "ALIGN" if self.seg_kind(self.segment) == SegKind::Reloc => {
+                let name = &self.segs[self.segment].name;
+                let why = if mnemonic == "ORG" { "it is assembled where it is in the image" } else { "a move would undo it" };
+                return Err(Error::new(format!("{mnemonic} in segment {name}, which is moved by bytes: {why}")));
+            }
             "ORG" => {
                 self.here = self.ev(operands)? & 0xFFFF;
                 if self.section != BSS {
@@ -1214,15 +1280,16 @@ impl Assembler {
                 }
                 self.mark(self.here, raw);
             }
-            "DB" | "DW" | "INCBIN" if self.section == BSS => return Err(Error::new("only DS, ALIGN and structs in BSS")),
+            "DB" | "DW" | "INCBIN" | "RELOCS" if self.section == BSS => return Err(Error::new("only DS, ALIGN and structs in BSS")),
+            "RELOCS" => return self.relocs_line(operands, raw),
             "DB" => {
                 let mut data = Vec::new();
                 for op in ops {
                     if macros::is_string(op) && op.chars().count() != 3 {
                         data.extend(string_bytes(op)?.into_iter().map(i64::from));
                     } else {
-                        let v = self.ev(op)?;
-                        data.push(self.byte(v)?);
+                        let at = data.len();
+                        data.push(self.byte_at(op, at)?);
                     }
                 }
                 return self.emit(data, raw, None);
@@ -1230,7 +1297,7 @@ impl Assembler {
             "DW" => {
                 let mut data = Vec::new();
                 for op in ops {
-                    let v = self.ev(op)? & 0xFFFF;
+                    let v = self.word_at(op, data.len())?;
                     data.extend([v & 0xFF, v >> 8]);
                 }
                 return self.emit(data, raw, None);
@@ -1238,7 +1305,7 @@ impl Assembler {
             "DS" => {
                 let count = self.ev(ops.first().ok_or_else(|| Error::new("DS takes a count"))?)?;
                 let fill = match ops.get(1) {
-                    Some(op) => self.ev(op)?,
+                    Some(op) => self.number_placed(op)?,
                     None => 0,
                 };
                 return self.emit(vec![fill; memory(count)?], raw, None);
@@ -1247,6 +1314,10 @@ impl Assembler {
                 let n = self.ev(operands)?;
                 if n <= 0 && self.last_pass {
                     return Err(Error::new("ALIGN takes a number above 0"));
+                }
+                if self.seg_kind(self.segment) == SegKind::Page && n > 0 && 0x100 % n != 0 {
+                    let name = &self.segs[self.segment].name;
+                    return Err(Error::new(format!("ALIGN {n} in segment {name}, which is moved by pages: a move keeps only an alignment that divides 256")));
                 }
                 memory(n)?;
                 let pad = if n > 0 { (-self.here).rem_euclid(n) } else { 0 };
@@ -1291,6 +1362,10 @@ impl Assembler {
     fn same_page(&mut self, raw: &str) -> Result<()> {
         if self.same.is_some() {
             return Err(Error::new("SAMEPAGE inside SAMEPAGE"));
+        }
+        if self.seg_kind(self.segment) == SegKind::Reloc {
+            let name = &self.segs[self.segment].name;
+            return Err(Error::new(format!("SAMEPAGE in segment {name}, which is moved by bytes: a move would undo it")));
         }
         let size = match self.last_same_sizes.get(self.same_sizes.len()) {
             Some(&size) => size,
@@ -1446,9 +1521,9 @@ fn unquote(text: &str) -> Result<&str> {
 }
 
 /// The directives, which a macro cannot be named.
-const DIRECTIVES: [&str; 28] = [
+const DIRECTIVES: [&str; 30] = [
     "ORG", "EQU", "DB", "DW", "DS", "ALIGN", "REPT", "FOR", "MACRO", "ENDM", "IF", "ELSEIF", "ELSE", "ENDIF", "INCLUDE", "INCBIN",
-    "ASSERT", "CODE", "CONST", "DATA", "BSS", "OPT", "SET", "STRUCT", "UNION", "ENDS", "SAMEPAGE", "ENDSAMEPAGE",
+    "ASSERT", "CODE", "CONST", "DATA", "BSS", "OPT", "SET", "STRUCT", "UNION", "ENDS", "SAMEPAGE", "ENDSAMEPAGE", "SEGMENT", "RELOCS",
 ];
 
 /// The REPT, FOR or MACRO that line `text` opens, if it opens one.

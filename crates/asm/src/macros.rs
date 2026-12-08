@@ -258,12 +258,12 @@ fn same(x: &str, y: &str) -> bool {
 
 /// What the functions of an argument's text need from the assembler: the
 /// value of an expression, whether one has a value yet, and a string's
-/// address in CONST.
+/// address in CONST, as an expression.
 pub(crate) trait Values {
     fn value(&mut self, text: &str) -> Result<i64>;
     fn known(&mut self, text: &str) -> bool;
     fn defined(&mut self, name: &str) -> bool;
-    fn cstr(&mut self, bytes: Vec<u8>) -> Result<i64>;
+    fn cstr(&mut self, bytes: Vec<u8>) -> Result<String>;
 }
 
 /// `text` with each call of SAME, REG, PAIR, CONST, BLANK, COUNT, DEFINED
@@ -287,7 +287,7 @@ pub(crate) fn functions(text: &str, values: &mut impl Values) -> Result<String> 
                 Some(f) if after.starts_with('(') => {
                     let len = group_len(after).ok_or_else(|| Error::new("missing )"))?;
                     let inner = &after[1..len - 1];
-                    out.push_str(&function(f, &name.to_lowercase(), inner, values)?.to_string());
+                    out.push_str(&function(f, &name.to_lowercase(), inner, values)?);
                     rest = &after[len..];
                     continue;
                 }
@@ -302,13 +302,15 @@ pub(crate) fn functions(text: &str, values: &mut impl Values) -> Result<String> 
     Ok(out)
 }
 
-/// The value of function `f` of NAMES, written `name`, of the text `inner`.
-fn function(f: usize, name: &str, inner: &str, values: &mut impl Values) -> Result<i64> {
+/// The value of function `f` of NAMES, written `name`, of the text `inner`,
+/// as text.
+fn function(f: usize, name: &str, inner: &str, values: &mut impl Values) -> Result<String> {
     let one = || {
         let args = split_top(inner);
         if args.len() == 1 { Ok(args[0].clone()) } else { Err(Error::new(format!("{name}() takes one argument"))) }
     };
     Ok(match f {
+        7 => return cstr(inner, values),
         0 => {
             let args = split_top(inner);
             let [x, y] = &args[..] else {
@@ -331,24 +333,28 @@ fn function(f: usize, name: &str, inner: &str, values: &mut impl Values) -> Resu
             }
             values.defined(&name) as i64
         }
-        _ => {
-            let mut bytes = Vec::new();
-            for item in split_top(inner) {
-                let n = item.chars().count();
-                if n >= 2 && item.starts_with('\'') && item.ends_with('\'') && n != 3 {
-                    bytes.extend(item[1..item.len() - 1].replace("''", "'").chars().map(|c| c as u8));
-                } else {
-                    let v = values.value(&item)?;
-                    if !(-128..=255).contains(&v) {
-                        return Err(Error::new(format!("{v} does not fit in a byte")));
-                    }
-                    bytes.push(v as u8);
-                }
+        _ => unreachable!("one of NAMES"),
+    }
+    .to_string())
+}
+
+/// CSTR() of `inner`: the string's address.
+fn cstr(inner: &str, values: &mut impl Values) -> Result<String> {
+    let mut bytes = Vec::new();
+    for item in split_top(inner) {
+        let n = item.chars().count();
+        if n >= 2 && item.starts_with('\'') && item.ends_with('\'') && n != 3 {
+            bytes.extend(item[1..item.len() - 1].replace("''", "'").chars().map(|c| c as u8));
+        } else {
+            let v = values.value(&item)?;
+            if !(-128..=255).contains(&v) {
+                return Err(Error::new(format!("{v} does not fit in a byte")));
             }
-            bytes.push(0);
-            values.cstr(bytes)?
+            bytes.push(v as u8);
         }
-    })
+    }
+    bytes.push(0);
+    values.cstr(bytes)
 }
 
 /// The strings CSTR() made, laid out: the bytes, and where each string is

@@ -19,6 +19,8 @@ pub enum NameKind {
     Macro,
     Struct,
     Union,
+    /// A segment: its value is where it starts.
+    Segment,
 }
 
 /// A name and the line that defines it.
@@ -131,6 +133,7 @@ pub fn index(path: &Path, options: &Options) -> Index {
             let value = match kind {
                 NameKind::Macro => None,
                 NameKind::Struct | NameKind::Union => asm.structs.get(&name).map(|s| s.size()),
+                NameKind::Segment => asm.segment_named(&format!("{CALLERS}{name}")).map(|i| asm.bound(0, i, None, false).v),
                 _ => asm.symbols.get(&name).copied(),
             };
             Definition { name, kind, value, file: file.to_string(), line }

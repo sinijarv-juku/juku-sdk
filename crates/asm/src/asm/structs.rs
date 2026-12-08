@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use super::{Assembler, BSS, DIRECTIVES, Error, Line, NameKind, Result, SymbolKind, head, is_name, memory, split_operands, string_bytes, strip_comment};
+use super::{Assembler, BSS, CALLERS, DIRECTIVES, Error, Line, NameKind, Result, SymbolKind, head, is_name, memory, split_operands, string_bytes, strip_comment};
 use crate::{encode, macros};
 
 /// A struct: its fields in order, and their bytes when no value is given.
@@ -58,7 +58,7 @@ impl Assembler {
         let ends = |l: &Line| head(strip_comment(&l.raw).trim_end()).1.eq_ignore_ascii_case("ENDS");
         let end = i + 1 + lines[i + 1..].iter().position(ends).ok_or_else(|| Error::new(format!("{kind} without ENDS")))?;
         let full = self.defining(name);
-        if !self.structs_defined.insert(full.clone()) || self.macros.contains_key(&full) {
+        if !self.structs_defined.insert(full.clone()) || self.macros.contains_key(&full) || self.is_segment(&full) {
             return Err(Error::new(format!("{full} defined twice")));
         }
         for l in &lines[i..=end] {
@@ -68,7 +68,11 @@ impl Assembler {
         // is left as it was, and the lines after it go on.
         self.note_definition(&full, if union { NameKind::Union } else { NameKind::Struct });
         let at = self.shown_at.clone();
+        // Its own values are numbers: no address that a segment's move
+        // changes.
+        self.in_struct = true;
         let fields = self.fields(&full, union, rest, &lines[i + 1..end]);
+        self.in_struct = false;
         (self.shown_at, self.written_at) = (at.clone(), at);
         match fields {
             Ok(s) => {
@@ -132,8 +136,7 @@ impl Assembler {
                     if macros::is_string(op) && op.chars().count() != 3 {
                         bytes.extend(string_bytes(op)?);
                     } else {
-                        let v = self.ev(op)?;
-                        bytes.push(self.byte(v)? as u8);
+                        bytes.push(self.byte_at(op, 0)? as u8);
                     }
                 }
                 bytes
@@ -142,7 +145,7 @@ impl Assembler {
                 word_field = true;
                 let mut bytes = Vec::new();
                 for op in split_operands(ops) {
-                    let v = self.ev(op)?;
+                    let v = self.word_at(op, 0)?;
                     bytes.extend([v as u8, (v >> 8) as u8]);
                 }
                 bytes
@@ -151,15 +154,14 @@ impl Assembler {
                 let ops = split_operands(ops);
                 let count = self.ev(ops.first().ok_or_else(|| Error::new("DS takes a count"))?)?;
                 if let Some(fill) = ops.get(1) {
-                    let v = self.ev(fill)?;
-                    pad = self.byte(v)? as u8;
+                    pad = self.byte_at(fill, 0)? as u8;
                 }
                 vec![pad; memory(count)?]
             }
             _ => {
                 let t = self.find_struct(word).ok_or_else(|| Error::new(format!("a field is DB, DW, DS or a struct: {word}")))?;
                 self.note_use(&t.name);
-                let bytes = self.values(&t, t.default.clone(), ops)?;
+                let bytes = self.values(&t, t.default.clone(), ops, 0)?;
                 inner = Some(t);
                 bytes
             }
@@ -216,7 +218,7 @@ impl Assembler {
                 self.note_use(&s.name);
                 Ok(s.size())
             }
-            None if self.last_pass => Err(Error::new(format!("size() takes a section (code, const, data, bss) or a struct: {name}"))),
+            None if self.last_pass => Err(Error::new(format!("size() takes a section (code, const, data, bss), a segment or a struct: {}", name.trim_start_matches(CALLERS)))),
             None => {
                 self.unresolved = true;
                 Ok(0)
@@ -244,15 +246,15 @@ impl Assembler {
             }
             vec![0; s.default.len()]
         } else {
-            self.values(s, s.default.clone(), operands)?
+            self.values(s, s.default.clone(), operands, 0)?
         };
         self.emit(bytes.into_iter().map(i64::from).collect(), raw, None)
     }
 
     /// `bytes`, laid out as `s`, with the values `text`: each one in the
     /// order of the fields, or `field=value`; a field with none, or a blank
-    /// one, keeps its bytes.
-    fn values(&mut self, s: &Struct, mut bytes: Vec<u8>, text: &str) -> Result<Vec<u8>> {
+    /// one, keeps its bytes. They are at byte `at` of the line's.
+    fn values(&mut self, s: &Struct, mut bytes: Vec<u8>, text: &str, at: usize) -> Result<Vec<u8>> {
         let named: Vec<usize> = (0..s.fields.len()).filter(|&i| s.fields[i].name.is_some()).collect();
         let mut given = vec![false; s.fields.len()];
         let (mut next, mut by_name) = (0, false);
@@ -284,7 +286,7 @@ impl Assembler {
                 continue;
             }
             let range = f.offset..f.offset + f.size;
-            let value = self.field_value(f, bytes[range.clone()].to_vec(), value)?;
+            let value = self.field_value(f, bytes[range.clone()].to_vec(), value, at + f.offset)?;
             bytes[range].copy_from_slice(&value);
         }
         Ok(bytes)
@@ -292,15 +294,15 @@ impl Assembler {
 
     /// The bytes of field `f`, now `bytes`, with the value `text`: a
     /// struct's from a list, a string padded to the field, or a number, low
-    /// byte first.
-    fn field_value(&mut self, f: &Field, bytes: Vec<u8>, text: &str) -> Result<Vec<u8>> {
+    /// byte first. The field is at byte `at` of the line's.
+    fn field_value(&mut self, f: &Field, bytes: Vec<u8>, text: &str, at: usize) -> Result<Vec<u8>> {
         let name = f.name.as_deref().unwrap_or("");
         if let Some(inner) = &f.inner {
             if !macros::is_list(text) {
                 return Err(Error::new(format!("{name} is a struct: its value is a list, [...]")));
             }
             let t = text.trim();
-            return self.values(inner, bytes, &t[1..t.len() - 1]);
+            return self.values(inner, bytes, &t[1..t.len() - 1], at);
         }
         if !f.word && macros::is_string(text) {
             let mut bytes = string_bytes(text)?;
@@ -310,10 +312,11 @@ impl Assembler {
             bytes.resize(f.size, f.pad);
             return Ok(bytes);
         }
-        let v = self.ev(text)?;
-        if f.size == 1 {
-            return Ok(vec![self.byte(v)? as u8]);
-        }
+        let v = match f.size {
+            1 => return Ok(vec![self.byte_at(text, at)? as u8]),
+            2 => self.word_at(text, at)?,
+            _ => self.number_placed(text)?,
+        };
         Ok((0..f.size).map(|i| if i < 8 { (v >> (8 * i)) as u8 } else { 0 }).collect())
     }
 }
