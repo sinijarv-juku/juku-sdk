@@ -21,7 +21,9 @@
 //!                              struct: name.field is its offset, SIZE(name)
 //!                              the struct's, padded to size if given;
 //!                              `label name values` lays it out,
-//!                              label.field each one's address)
+//!                              label.field each one's address;
+//!                              `label name AT address` names them at
+//!                              address, as equs, placing nothing)
 //! name    UNION [size] ... ENDS (a struct whose fields all start at 0)
 //!         OPT ON|OFF          (expansions leave out MOV r, r)
 //!         IF expr ... [ELSEIF expr ...] ... [ELSE ...] ENDIF

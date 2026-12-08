@@ -848,6 +848,50 @@ spare   sprite
     assert_eq!(e, "p.asm:2: a field's name has no dot: .x\n  .x      db 0");
 }
 
+/// A struct at an address: its fields named there, as equs, and nothing
+/// placed.
+#[test]
+fn structs_at() {
+    let types = "point   struct
+x       db 0
+y       db 0
+        ends
+pair    struct
+lo      db 0
+at      point
+        ends
+";
+    let p = program(
+        "structs_at",
+        &format!(
+            "{types}        org 100h
+        mvi l, scb.at.y         ; above its definition
+        lxi h, q.lo
+        db size(pair.at), q - buf    ; nothing placed
+q       pair at buf             ; the buffer read as a pair
+buf     ds 3
+scb     pair AT 9ch
+"
+        ),
+    );
+    assert_eq!(p.image, [0x2E, 0x9E, 0x21, 0x07, 0x01, 2, 0, 0, 0, 0]);
+    for (name, v) in [("scb", 0x9C), ("scb.at", 0x9D), ("q.at.x", 0x108)] {
+        assert_eq!(value(&p, name), v, "{name}");
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("structs_at");
+    let dbg = p.debug_info(&dir.join("p.dbg"), &dir.join("p.bin"));
+    let labels = &dbg[dbg.find("\"labels\"").unwrap()..dbg.find("\"equs\"").unwrap()];
+    assert!(!labels.contains("scb") && !labels.contains("q") && dbg.contains("[\"scb.at.y\",158]"), "equs, not labels: {dbg}");
+
+    // In a moved segment, the address moves with it.
+    let moved = |use_: &str| format!("{types}        org 100h\n        relocs r\n        seg r, reloc\n        lxi h, {use_}\nbuf     ds 3\nf       pair at buf\n");
+    assert_eq!(program("structs_at_moved", &moved("f.at.y")).image, program("structs_at_plain", &moved("buf + 2")).image);
+
+    let e = |test: &str, line: &str| error(test, &format!("{types}{line}\n"));
+    assert_eq!(e("at_unnamed", "        pair at 5"), "p.asm:9: pair at an address needs a name: the label its fields are named under\n          pair at 5");
+    assert_eq!(e("at_values", "x       pair at 5, 1"), "p.asm:9: pair at an address takes no values: its bytes are not the program's\n  x       pair at 5, 1");
+}
+
 /// STRUCT with a size pads to it, and UNION's fields all start at 0: a
 /// value is given to one of them.
 #[test]

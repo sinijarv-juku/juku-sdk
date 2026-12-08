@@ -3,7 +3,8 @@
 
 use std::rc::Rc;
 
-use super::{Assembler, BSS, CALLERS, DIRECTIVES, Error, Line, NameKind, Result, SymbolKind, head, is_name, memory, split_operands, string_bytes, strip_comment};
+use super::{Assembler, BSS, CALLERS, DIRECTIVES, Error, Line, NameKind, Result, SymbolKind, check_caller, head, is_name, memory, split_operands, string_bytes, strip_comment};
+use crate::expr::Rel;
 use crate::{encode, macros};
 
 /// A struct: its fields in order, and their bytes when no value is given.
@@ -76,7 +77,7 @@ impl Assembler {
         (self.shown_at, self.written_at) = (at.clone(), at);
         match fields {
             Ok(s) => {
-                self.name_fields(&full, &s, 0, SymbolKind::Field)?;
+                self.name_fields(&full, &s, 0, SymbolKind::Field, &Rel::default())?;
                 self.broken.remove(&full);
                 self.structs.insert(full, Rc::new(s));
             }
@@ -179,8 +180,8 @@ impl Assembler {
 
     /// Defines `prefix.field` for each named field of `s`, at `base` and
     /// its offset, and a field's own fields under it; labels have their
-    /// field's size.
-    fn name_fields(&mut self, prefix: &str, s: &Struct, base: i64, kind: SymbolKind) -> Result<()> {
+    /// field's size, and equs `base`'s relocation, `rel`.
+    fn name_fields(&mut self, prefix: &str, s: &Struct, base: i64, kind: SymbolKind, rel: &Rel) -> Result<()> {
         for f in &s.fields {
             let Some(name) = &f.name else { continue };
             let full = format!("{prefix}.{name}");
@@ -194,11 +195,14 @@ impl Assembler {
             let defined = self.define(full.clone(), at, kind);
             self.shown_at = line;
             defined?;
+            if kind == SymbolKind::Equ && !rel.is_plain() {
+                self.rels.insert(full.clone(), rel.clone());
+            }
             if kind == SymbolKind::Label {
                 self.sizes.insert(full.clone(), f.size as i64);
             }
             if let Some(inner) = &f.inner {
-                self.name_fields(&full, inner, at, kind)?;
+                self.name_fields(&full, inner, at, kind, rel)?;
             }
         }
         Ok(())
@@ -270,7 +274,7 @@ impl Assembler {
         self.note_use(&s.name);
         if let Some(label) = label {
             self.sizes.insert(label.clone(), s.size());
-            self.name_fields(&label, s, self.here, SymbolKind::Label)?;
+            self.name_fields(&label, s, self.here, SymbolKind::Label, &Rel::default())?;
         }
         let bytes = if self.section == BSS {
             if !operands.trim().is_empty() {
@@ -281,6 +285,26 @@ impl Assembler {
             self.values(s, s.default.clone(), operands, 0)?
         };
         self.emit(bytes.into_iter().map(i64::from).collect(), raw, None)
+    }
+
+    /// `name s at address`, `label` its name and `address` what follows
+    /// AT: `label` is `address`, and each field is named under it as a
+    /// label laid out there would be, as equs. Nothing is placed.
+    pub(super) fn placed(&mut self, label: &str, s: &Struct, address: &str, raw: &str) -> Result<()> {
+        if split_operands(address).len() > 1 {
+            return Err(Error::new(format!("{} at an address takes no values: its bytes are not the program's", s.name)));
+        }
+        check_caller(label, self.depth)?;
+        let name = self.defining(&self.qualify(label));
+        let value = self.ev_val(address)?;
+        self.note_use(&s.name);
+        self.define(name.clone(), value.v, SymbolKind::Equ)?;
+        if !value.rel.is_plain() {
+            self.rels.insert(name.clone(), value.rel.clone());
+        }
+        self.name_fields(&name, s, value.v, SymbolKind::Equ, &value.rel)?;
+        self.note(raw);
+        Ok(())
     }
 
     /// `bytes`, laid out as `s`, with the values `text`: each one in the

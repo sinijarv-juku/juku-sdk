@@ -584,6 +584,39 @@ drip    obj 2, [wait=25]
 - A value is given to one field only, by name or in order: `[lift=[10,
   40]]`. Values for two of them are an error.
 
+### At an address
+
+A struct whose bytes are not the program's, such as the system's tables,
+another program's data or a buffer read as a struct, is named at its
+address without being laid out.
+
+```asm
+        include 'cpm3.inc' as cpm
+
+scb     cpm.scb at 9ch          ; the SCB, at 9Ch of its page
+values  cpm.scb_values at 90h   ; the 12 bytes before it
+
+        ...                     ; H: the SCB's page
+        mvi l, scb.user         ; 9Ch + the field's offset
+        mov a, m
+
+fcb     cpm.fcb at buffer       ; the buffer read as an FCB
+        lda fcb.cr
+```
+
+- `name struct at address` defines `name` as `address`, and a name for
+  each field under it, `name.field`, as `name struct` would on a line at
+  that address. It places nothing and reserves nothing, so the section and
+  `$` are as they were.
+- It takes no values: the bytes are not the program's.
+- The address is an expression of any names, above or below, as an
+  `equ`'s is. An address in a moved segment stays one: `lxi h, fcb.cr`
+  there is in the segment's RELOCS table.
+- `name` starts no scope for local labels, as an `equ` does not.
+- In the outputs, `name` and its fields are `equ`s, not labels: the
+  address is often not one the program can use as it is, such as an
+  offset in a page, so the debugger does not name memory with them.
+
 ## Macros
 
 ```asm

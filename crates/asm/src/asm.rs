@@ -1266,6 +1266,14 @@ impl Assembler {
             }
             self.switch(s);
         }
+        // A struct at an address names it there, and places nothing.
+        if section.is_none()
+            && let Some(address) = after_at(operands)
+            && let Some(s) = self.find_struct(word)
+        {
+            let label = label.ok_or_else(|| Error::new(format!("{word} at an address needs a name: the label its fields are named under")))?;
+            return self.placed(label, &s, address, raw);
+        }
         if anonymous.is_some() {
             self.define_label("@:")?;
         }
@@ -1646,6 +1654,13 @@ fn full_in(frames: &[Frame], name: &str, depth: usize) -> String {
 }
 
 /// `..name` is only in a macro, `depth` expansions deep.
+/// What follows AT at the start of `operands`, if it starts with AT.
+fn after_at(operands: &str) -> Option<&str> {
+    let word = operands.get(..2).filter(|w| w.eq_ignore_ascii_case("at"))?;
+    let rest = &operands[word.len()..];
+    rest.starts_with(char::is_whitespace).then(|| rest.trim())
+}
+
 pub(crate) fn check_caller(name: &str, depth: usize) -> Result<()> {
     if name.starts_with("..") && depth == 0 {
         return Err(Error::new(format!("{name} is a macro's caller's local: only in a macro")));
