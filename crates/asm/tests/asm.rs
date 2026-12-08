@@ -170,7 +170,9 @@ msg:    db 'x'
         0xC2, 0x03, 0x80, 0x21, 0x07, 0x80, 0x00, b'x',
     ]);
     let info = p.debug_info(&dir.join("p.dbg"), &dir.join("p.bin"));
-    assert!(info.contains("\"segments\": [\n    [\"ov\",\"at\",32768,262,8]\n  ],"), "{info}");
+    let ov = "      \"name\": \"ov\",\n      \"kind\": \"at\",\n      \"start\": 32768,\n      \"load\": 262,\n      \"size\": 8,\n      \"lines\": [\n        [32768,0,5,3,1,3,2,1]\n      ],\n      \"data\": [[32775,1]],\n      \"labels\": [\n        [\"ov.go\",32768],\n        [\"msg\",32775,1]\n      ]";
+    assert!(info.contains(ov), "{info}");
+    assert!(info.contains("  \"labels\": [\n    [\"main\",256],\n    [\"lib_s\",260,1]\n  ],"), "the program's own: {info}");
 
     // Where an editor finds the segment defined, with where it runs, and used.
     let index = juku_asm::index(&dir.join("p.asm"), &Options::default());

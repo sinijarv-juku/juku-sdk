@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
 
-use crate::asm::{Kind, Program, SymbolKind};
+use crate::asm::{Kind, Program, Span, SymbolKind};
 use crate::path;
 
 impl Program {
@@ -52,26 +52,98 @@ impl Program {
     /// for each line after it how many lines on it is and its length. `data`
     /// is the ranges DB, DW, DS, ALIGN and INCBIN made. A label on a line of
     /// data, or on memory reserved in BSS, has the size of that line as a
-    /// third field: what a watchpoint on it watches. `segments` has the
-    /// program's segments but its own: each one's name, kind, where it
-    /// runs, where its bytes are in the image and how many they are.
+    /// third field: what a watchpoint on it watches. Those are the program's
+    /// own segment's; `segments` has each other one's name, kind, where it
+    /// runs, where its bytes are in the image and how many they are, and
+    /// its own `lines`, `data` and `labels`.
     pub fn debug_info(&self, dbg: &Path, image: &Path) -> String {
         let folder = path::absolute(dbg).parent().map(Path::to_path_buf).unwrap_or_default();
         let mut spans: Vec<_> = self.spans.iter().collect();
-        spans.sort_by(|a, b| (a.addr, a.len, &*a.path, a.line, a.kind).cmp(&(b.addr, b.len, &*b.path, b.line, b.kind)));
+        spans.sort_by(|a, b| (a.segment, a.addr, a.len, &*a.path, a.line, a.kind).cmp(&(b.segment, b.addr, b.len, &*b.path, b.line, b.kind)));
 
         let mut files: Vec<String> = Vec::new();
-        let mut file_of: HashMap<&str, usize> = HashMap::new();
+        let mut file_of: HashMap<&str, i64> = HashMap::new();
+        for s in spans.iter().filter(|s| s.kind == Kind::Code) {
+            file_of.entry(&s.path).or_insert_with(|| {
+                let name = path::portable(Path::new(&*s.path), &folder);
+                (files.iter().position(|n| *n == name).unwrap_or_else(|| {
+                    files.push(name);
+                    files.len() - 1
+                })) as i64
+            });
+        }
+
+        let mut symbols: Vec<_> = self.shown().map(|(name, v)| (v & 0xFFFF, name)).collect();
+        symbols.sort();
+        let equs: Vec<String> = symbols
+            .iter()
+            .filter(|(_, name)| matches!(self.kinds[*name], SymbolKind::Equ | SymbolKind::Field))
+            .map(|(v, name)| format!("[{},{v}]", json_string(name)))
+            .collect();
+        let tables = |segment: usize, indent: &str| {
+            let spans: Vec<&&Span> = spans.iter().filter(|s| s.segment == segment).collect();
+            let labels: Vec<(i64, &String)> = symbols
+                .iter()
+                .filter(|(_, name)| self.kinds[*name] == SymbolKind::Label && self.label_segments.get(*name).copied().unwrap_or(0) == segment)
+                .map(|&(v, name)| (v, name))
+                .collect();
+            let reserved = self.reserved.iter().filter(|r| r.2 == segment).map(|r| (r.0, r.1));
+            let (lines, data, labels) = self.tables(&spans, reserved, &labels, &file_of);
+            let rows = |rows: &[String]| table(rows, indent);
+            format!(
+                "{indent}\"lines\": {},\n{indent}\"data\": [{}],\n{indent}\"labels\": {}",
+                rows(&lines),
+                data.join(","),
+                rows(&labels)
+            )
+        };
+
+        let segments: Vec<String> = self
+            .segments
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let head = format!(
+                    "      \"name\": {},\n      \"kind\": {},\n      \"start\": {},\n      \"load\": {},\n      \"size\": {},",
+                    json_string(&s.name),
+                    json_string(s.kind.text()),
+                    s.start,
+                    s.load,
+                    s.size
+                );
+                format!("{{\n{head}\n{}\n    }}", tables(i + 1, "      "))
+            })
+            .collect();
+        let files: Vec<_> = files.iter().map(|f| json_string(f)).collect();
+        let mut out = String::new();
+        out.push_str("{\n");
+        out.push_str("  \"version\": 3,\n");
+        _ = writeln!(out, "  \"image\": {},", json_string(&path::portable(image, &folder)));
+        _ = writeln!(out, "  \"load\": {},", self.load);
+        _ = writeln!(out, "  \"size\": {},", self.image.len());
+        _ = writeln!(out, "  \"entry\": {},", self.load);
+        _ = writeln!(out, "  \"files\": [{}],", files.join(", "));
+        _ = writeln!(out, "{},", tables(0, "  "));
+        _ = writeln!(out, "  \"equs\": {},", table(&equs, "  "));
+        _ = writeln!(out, "  \"segments\": {}", table(&segments, "  "));
+        out.push_str("}\n");
+        out
+    }
+
+    /// The rows of `lines`, `data` and `labels` for the code and data
+    /// `spans`, sorted by address, the memory `reserved` in BSS and the
+    /// `labels`, of one segment.
+    fn tables(
+        &self,
+        spans: &[&&Span],
+        reserved: impl Iterator<Item = (i64, i64)>,
+        labels: &[(i64, &String)],
+        file_of: &HashMap<&str, i64>,
+    ) -> (Vec<String>, Vec<String>, Vec<String>) {
         let mut blocks: Vec<Vec<i64>> = Vec::new();
         let (mut end, mut last) = (0, 0);
         for s in spans.iter().filter(|s| s.kind == Kind::Code) {
-            let f = *file_of.entry(&s.path).or_insert_with(|| {
-                let name = path::portable(Path::new(&*s.path), &folder);
-                files.iter().position(|n| *n == name).unwrap_or_else(|| {
-                    files.push(name);
-                    files.len() - 1
-                })
-            }) as i64;
+            let f = file_of[&*s.path];
             let line = s.line as i64;
             match blocks.last_mut() {
                 Some(b) if s.addr == end && f == b[1] && line >= last => b.extend([line - last, s.len]),
@@ -91,58 +163,34 @@ impl Program {
         let code_at: HashSet<i64> = spans.iter().filter(|s| s.kind == Kind::Code).map(|s| s.addr).collect();
         let mut sizes = HashMap::new();
         let data_spans = spans.iter().filter(|s| s.kind == Kind::Data).map(|s| (s.addr, s.len));
-        for (a, n) in data_spans.chain(self.reserved.iter().copied()) {
+        for (a, n) in data_spans.chain(reserved) {
             sizes.entry(a).or_insert(n);
         }
-        let mut symbols: Vec<_> = self.shown().map(|(name, v)| (v & 0xFFFF, name)).collect();
-        symbols.sort();
-        let (mut labels, mut equs) = (Vec::new(), Vec::new());
-        for (v, name) in symbols {
-            let quoted = json_string(name);
-            let size = self.sizes.get(name).or_else(|| sizes.get(&v).filter(|_| !code_at.contains(&v)));
-            if matches!(self.kinds[name], SymbolKind::Equ | SymbolKind::Field) {
-                equs.push(format!("[{quoted},{v}]"));
-            } else if let Some(n) = size {
-                labels.push(format!("[{quoted},{v},{n}]"));
-            } else {
-                labels.push(format!("[{quoted},{v}]"));
-            }
-        }
-
-        let numbers = |row: &[i64]| row.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-        let blocks: Vec<_> = blocks.iter().map(|b| format!("[{}]", numbers(b))).collect();
-        let data: Vec<_> = data.iter().map(|d| format!("[{}]", numbers(d))).collect();
-        let files: Vec<_> = files.iter().map(|f| json_string(f)).collect();
-        let segments: Vec<_> = self
-            .segments
+        let labels = labels
             .iter()
-            .map(|s| format!("[{},{},{}]", json_string(&s.name), json_string(s.kind.text()), numbers(&[s.start, s.load, s.size])))
+            .map(|&(v, name)| {
+                let quoted = json_string(name);
+                match self.sizes.get(name).or_else(|| sizes.get(&v).filter(|_| !code_at.contains(&v))) {
+                    Some(n) => format!("[{quoted},{v},{n}]"),
+                    None => format!("[{quoted},{v}]"),
+                }
+            })
             .collect();
-        let mut out = String::new();
-        out.push_str("{\n");
-        out.push_str("  \"version\": 3,\n");
-        _ = writeln!(out, "  \"image\": {},", json_string(&path::portable(image, &folder)));
-        _ = writeln!(out, "  \"load\": {},", self.load);
-        _ = writeln!(out, "  \"size\": {},", self.image.len());
-        _ = writeln!(out, "  \"entry\": {},", self.load);
-        _ = writeln!(out, "  \"segments\": {},", table(&segments));
-        _ = writeln!(out, "  \"files\": [{}],", files.join(", "));
-        _ = writeln!(out, "  \"lines\": {},", table(&blocks));
-        _ = writeln!(out, "  \"data\": [{}],", data.join(","));
-        _ = writeln!(out, "  \"labels\": {},", table(&labels));
-        _ = writeln!(out, "  \"equs\": {}", table(&equs));
-        out.push_str("}\n");
-        out
+        let numbers = |row: &[i64]| row.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        let blocks = blocks.iter().map(|b| format!("[{}]", numbers(b))).collect();
+        let data = data.iter().map(|d| format!("[{}]", numbers(d))).collect();
+        (blocks, data, labels)
     }
 }
 
-/// A JSON array with a row on each line.
-fn table(rows: &[String]) -> String {
+/// A JSON array with a row on each line, the array's key indented by
+/// `indent`.
+fn table(rows: &[String], indent: &str) -> String {
     if rows.is_empty() {
         return "[]".to_string();
     }
-    let rows: Vec<_> = rows.iter().map(|r| format!("    {r}")).collect();
-    format!("[\n{}\n  ]", rows.join(",\n"))
+    let rows: Vec<_> = rows.iter().map(|r| format!("{indent}  {r}")).collect();
+    format!("[\n{}\n{indent}]", rows.join(",\n"))
 }
 
 /// A JSON string, in ASCII.

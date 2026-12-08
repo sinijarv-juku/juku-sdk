@@ -4,7 +4,6 @@
   "load": 256,
   "size": 525,
   "entry": 256,
-  "segments": [],
   "files": ["directives.asm", "lib/text.asm"],
   "lines": [
     [256,0,12,3],
@@ -43,5 +42,6 @@
     ["WIDTH",9],
     ["after",368],
     ["screen",55296]
-  ]
+  ],
+  "segments": []
 }

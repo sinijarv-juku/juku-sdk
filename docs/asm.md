@@ -440,28 +440,45 @@ are made. They would come with a way to turn them off.
 
 ### Debugging
 
-The debug information, version 3, has the program's segments in it, so
-that a debugger can tell which segment is in memory where they run:
+The debug information (Outputs, below) has a row for each of the
+program's segments, `~` aside, with the segment's own lines, data and
+labels, so that a debugger can tell which segment is in memory where they
+run:
 
 ```json
 "segments": [
-  ["loader", "at", 256, 51744, 1200],
-  ["resident", "reloc", 1420, 1420, 96]
+  {
+    "name": "loader",
+    "kind": "at",
+    "start": 256,
+    "load": 51744,
+    "size": 1200,
+    "lines": [
+      [256,0,25,3,1,3]
+    ],
+    "data": [[1290,16]],
+    "labels": [
+      ["read_dir",256]
+    ]
+  }
 ]
 ```
 
-- A row is a segment of the program's own, `~` aside: its name, its kind
-  (`at`, `reloc` or `reloc page`), where it runs (`start()`), where its
-  bytes are in the image (`load()`), and how many bytes those are: its
-  `code`, `const` and `data`, not its `bss`.
-- `lines`, `data` and `labels` have each segment's addresses as the
+- A row has the segment's name, its kind (`at`, `reloc` or `reloc
+  page`), where it runs (`start()`), where its bytes are in the image
+  (`load()`), and how many bytes those are: its `code`, `const` and
+  `data`, not its `bss`. Its `lines`, `data` and `labels` are as the
+  program's own (Outputs, below), at the segment's addresses as the
   listing has them: those it runs at for a segment `at` an address, those
-  it was assembled at for a `reloc` one.
+  it was assembled at for a moved one. `equs` are the program's, with
+  no address.
 - A segment `at` an address is in memory when the bytes at its `start()`
   are its bytes in the image: a debugger can show its lines and name its
   labels then, and before the program has copied it show its addresses as
   the bytes that are there. Where two segments run at the same addresses,
-  as overlays do, the one in memory is the one whose bytes are there.
+  as overlays do, the one in memory is the one whose bytes are there. The
+  Juku emulator's debugger compares the first byte of each of its
+  instructions, which the program does not write as it does its data.
 - A moved segment's lines and labels are at the addresses it was
   assembled at: once the program has moved it, they are not where it
   runs.
@@ -796,7 +813,6 @@ the symbol, whichever file defines it.
     "load": 256,
     "size": 26,
     "entry": 256,
-    "segments": [],
     "files": ["hello.asm"],
     "lines": [
       [256,0,5,3,1,1,1,1,1,1,1,3,1,1,1,3]
@@ -809,12 +825,14 @@ the symbol, whichever file defines it.
     ],
     "equs": [
       ["tto",65497]
-    ]
+    ],
+    "segments": []
   }
   ```
 
   - Paths are relative to the `.dbg` file.
-  - `segments` has a row for each of the program's segments, `~` aside
+  - `lines`, `data` and `labels` are the program's own segment's.
+    `segments` has a row for each of its other segments, with theirs
     (Segments, Debugging, above).
   - `lines` says which source line each instruction came from: what a
     debugger needs to stop at a line and to show where the program is.

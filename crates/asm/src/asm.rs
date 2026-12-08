@@ -114,6 +114,8 @@ pub(crate) struct Span {
     pub path: Rc<str>,
     pub line: usize,
     pub kind: Kind,
+    /// The segment it is in.
+    pub segment: usize,
 }
 
 /// An assembled program.
@@ -128,13 +130,16 @@ pub struct Program {
     pub(crate) kinds: HashMap<String, SymbolKind>,
     pub(crate) listing: Vec<ListLine>,
     pub(crate) spans: Vec<Span>,
-    /// (address, length) of the memory reserved in BSS.
-    pub(crate) reserved: Vec<(i64, i64)>,
+    /// (address, length, segment) of the memory reserved in BSS.
+    pub(crate) reserved: Vec<(i64, i64, usize)>,
     /// The size of each label a struct laid out names: what a watchpoint
     /// on it watches.
     pub(crate) sizes: HashMap<String, i64>,
-    /// The segments, `~` aside, in the order of the image.
+    /// The segments, `~` aside, in the order of the image. A segment is
+    /// numbered from 1 in this order, the program's own being 0.
     pub(crate) segments: Vec<SegmentRow>,
+    /// The segment each label is in, if not the program's own.
+    pub(crate) label_segments: HashMap<String, usize>,
 }
 
 /// The sections, in the order they are laid out, each where the one before
@@ -338,7 +343,9 @@ pub(crate) struct Assembler {
     /// The structs whose definitions have an error, kept from pass to pass.
     broken: HashSet<String>,
     spans: Vec<Span>,
-    reserved: Vec<(i64, i64)>,
+    reserved: Vec<(i64, i64, usize)>,
+    /// The segment each label defined in this pass is in.
+    label_segments: HashMap<String, usize>,
     /// Options::sources, by absolute path.
     sources: HashMap<PathBuf, String>,
     /// For index(): where names are defined and used, in this pass and in
@@ -427,6 +434,7 @@ impl Assembler {
             broken: HashSet::new(),
             spans: Vec::new(),
             reserved: Vec::new(),
+            label_segments: HashMap::new(),
         }
     }
 
@@ -514,16 +522,26 @@ impl Assembler {
         };
         let load = self.org.unwrap_or(first);
         let image = (load..=last).map(|a| self.out.get(&a).copied().unwrap_or(0)).collect();
+        // Segments by their place in the image.
+        let layout = self.last_layout.as_deref().unwrap_or_default();
+        let order: Vec<usize> = self.segs.iter().map(|s| layout.iter().position(|l| l.name == s.name).unwrap_or(0)).collect();
+        let mut spans = self.spans;
+        for s in &mut spans {
+            s.segment = order[s.segment];
+        }
+        let reserved = self.reserved.into_iter().map(|(a, n, s)| (a, n, order[s])).collect();
+        let label_segments = self.label_segments.into_iter().map(|(n, s)| (n, order[s])).filter(|l| l.1 != 0).collect();
         Ok(Program {
             load,
             image,
             symbols: self.symbols,
             kinds: self.kinds,
             listing: self.listing,
-            spans: self.spans,
-            reserved: self.reserved,
+            spans,
+            reserved,
             sizes: self.sizes,
-            segments: segments::rows(self.last_layout.as_deref().unwrap_or_default()),
+            segments: segments::rows(layout),
+            label_segments,
         })
     }
 
@@ -582,6 +600,7 @@ impl Assembler {
         self.at = None;
         self.spans.clear();
         self.reserved.clear();
+        self.label_segments.clear();
         self.last_macros = self.macros.drain().map(|(name, _)| name).collect();
         (self.expansions, self.depth, self.call, self.opt) = (0, 0, None, true);
         self.cstrs.clear();
@@ -1083,6 +1102,9 @@ impl Assembler {
         if self.is_segment(&name) {
             return Err(Error::new(format!("{name} defined twice")));
         }
+        if kind == SymbolKind::Label {
+            self.label_segments.insert(name.clone(), self.segment);
+        }
         // A label in a moved segment is an address in it.
         match self.moved_segment().filter(|_| kind == SymbolKind::Label) {
             Some(s) => self.rels.insert(name.clone(), Rel::of(s)),
@@ -1137,7 +1159,7 @@ impl Assembler {
                 return Err(Error::new("BSS is reserved, not set: DS takes no fill there"));
             }
             if len > 0 {
-                self.reserved.push((start, len));
+                self.reserved.push((start, len, self.segment));
             }
             self.here += len;
             self.mark(start, raw);
@@ -1152,7 +1174,7 @@ impl Assembler {
             && len > 0
         {
             let kind = if cycles.is_some() { Kind::Code } else { Kind::Data };
-            self.spans.push(Span { addr: start, len, path: path.clone(), line: *line, kind });
+            self.spans.push(Span { addr: start, len, path: path.clone(), line: *line, kind, segment: self.segment });
         }
         self.here += len;
         self.listing.push(ListLine { addr: Some(start), bytes, raw: raw.to_string(), cycles, call: false, dropped: false });
