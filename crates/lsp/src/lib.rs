@@ -20,6 +20,7 @@ mod names;
 mod navigate;
 mod project;
 mod server;
+mod sizes;
 mod text;
 pub mod uri;
 

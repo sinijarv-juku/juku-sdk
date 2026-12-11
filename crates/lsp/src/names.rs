@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use juku_asm::{HEADER_PREFIX, Index, NameKind};
+use juku_asm::{HEADER_PREFIX, Index, Layout, NameKind};
 
 use crate::uri::normal;
 
@@ -36,8 +36,21 @@ pub struct Names {
     /// one: `rb` for `include 'rombios.inc' as rb`.
     pub namespaces: HashMap<PathBuf, String>,
     /// What each line places: its file and line, the address, the bytes,
-    /// the cycles.
+    /// the cycles, the segment and the section.
     pub placed: Vec<Placed>,
+    pub asserts: Vec<AssertAt>,
+    /// Where each segment is, the program's own first.
+    pub segments: Vec<Layout>,
+}
+
+/// An `assert`: whether it holds, and a comparison's two sides and
+/// operator.
+#[derive(Clone, Debug)]
+pub struct AssertAt {
+    pub path: PathBuf,
+    pub line: usize,
+    pub holds: bool,
+    pub sides: Option<(i64, String, i64)>,
 }
 
 /// What a line places in memory.
@@ -48,6 +61,10 @@ pub struct Placed {
     pub address: i64,
     pub size: i64,
     pub cycles: Option<u32>,
+    /// An index into [`Names::segments`], and 0 to 3 for CODE, CONST, DATA
+    /// and BSS.
+    pub segment: usize,
+    pub section: usize,
 }
 
 impl Names {
@@ -82,9 +99,19 @@ impl Names {
         let placed = index
             .placed
             .iter()
-            .map(|p| Placed { path: path(&p.file), line: p.line - 1, address: p.address, size: p.size, cycles: p.cycles })
+            .map(|p| Placed {
+                path: path(&p.file),
+                line: p.line - 1,
+                address: p.address,
+                size: p.size,
+                cycles: p.cycles,
+                segment: p.segment,
+                section: p.section,
+            })
             .collect();
-        Names { defs, uses, namespaces, placed }
+        let asserts =
+            index.asserts.iter().map(|a| AssertAt { path: path(&a.file), line: a.line - 1, holds: a.holds, sides: a.sides.clone() }).collect();
+        Names { defs, uses, namespaces, placed, asserts, segments: index.segments.clone() }
     }
 
     /// `name` as file `path` writes it: without the file's namespace.

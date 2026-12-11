@@ -56,7 +56,9 @@ is based on, or that it should.
   `names.rs` keeps each main file's names; `navigate.rs` answers
   definition, references, hover and symbols from them, a word matched to
   a name by the uses the index has on its line; `calls.rs` the call
-  hierarchy, from those uses and the lines' mnemonics; `edit.rs`
+  hierarchy, from those uses and the lines' mnemonics; `sizes.rs` what
+  hover says about memory (labels' bytes, segments, sections, asserts),
+  from what the index has placed; `edit.rs`
   completion, operands, rename, folding and inlay hints.
 - `crates/json` is `juku-json`, a library: JSON values, their parser and
   writer, and the `Content-Length` framing DAP and LSP share

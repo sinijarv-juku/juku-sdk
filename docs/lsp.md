@@ -84,6 +84,24 @@ changed is assembled again before a question about it is answered.
   a, m`: opcode 7eh, 1 byte, 7 cycles), or of each form of it
   (`mov r, r`: 5 or 7 cycles); a conditional call's or return's are when
   taken, as the listing shows them.
+- **Hover on memory**: what the program takes and has left.
+  - Over a label, also its bytes: from its line down to the next label in
+    the same section and segment, which it names (`music` label at 3960h,
+    736 bytes to `bridge`, in const). An `org` ends them too.
+  - Over a segment's name, its size and end, where its bytes are in the
+    image if they are not where it runs, and each of its sections that has
+    anything, with its start, end and size.
+  - Over `code`, `const`, `data` or `bss`, where that section is in the
+    segment the lines below it are in.
+  - Over `assert`, whether it holds and, for one comparison (`<=`, `<`,
+    `>=`, `>`, `==`, `!=`), both sides' values; for `<=`, `<`, `>=` and
+    `>` also how much the left side can grow or shrink before it fails,
+    or how far past that it is (`assert`: 29158 (71e6h) <= 32768 (8000h):
+    holds, 3610 to spare). An `assert` that fails shows the values as the
+    source was before it.
+  - Over a line's directive (`db`, `ds`), or over a macro's name where it
+    is used, what the line places: how many bytes, where, and in which
+    section. Over `$`, the line's address.
 - **The outline** of a file lists the names it defines, each label's local
   labels and each struct's fields under it; a file included under a
   namespace shows its names as it writes them. **The workspace's symbols**

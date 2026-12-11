@@ -422,7 +422,7 @@ fn hovers() {
         Some(result["contents"]["value"].as_str().unwrap().to_string())
     };
     assert_eq!(hover(5, 16).unwrap(), "`COUNT` = 3h (3)\n\n```juku-asm\nCOUNT   equ 3                   ; how many\n```");
-    assert_eq!(hover(5, 2).unwrap(), "`stars` label at 0001h\n\n```juku-asm\nstars:  mvi b, COUNT\n```\n\nPrints COUNT stars.\nThen returns.");
+    assert_eq!(hover(5, 2).unwrap(), "`stars` label at 0001h, 2 bytes to `.loop`, in code\n\n```juku-asm\nstars:  mvi b, COUNT\n```\n\nPrints COUNT stars.\nThen returns.");
     assert!(hover(7, 15).unwrap().starts_with("`rb.tto` = 0ffd9h (65497)\n\n```juku-asm\ntto       equ 0ffd9h"));
     assert_eq!(hover(5, 9).unwrap(), "`mvi b, COUNT`: opcode 06h, 2 bytes, 7 cycles");
     assert_eq!(hover(13, 11).unwrap(), "`0` = 0 = 0h = 0b");
@@ -518,6 +518,67 @@ fn call_hierarchy() {
     assert!(helper["uri"].as_str().unwrap().ends_with("lib.asm"));
     assert_eq!(calls_of(&mut server, &helper, "outgoing"), named(&[]), "its jump to .x is its own");
     assert!(item(&mut server, 9, 10).is_null(), "a register");
+}
+
+const SIZES_MAIN: &str = "        org 100h
+start:  call sub
+        ret
+sub:    mvi a, 1
+.loop:  dcr a
+        jnz .loop
+        ret
+two     macro
+        db 1, 2
+        endm
+table:  two
+        dw 3
+        bss
+buf:    ds 4
+        seg over, at 8000h
+        nop
+        seg ~
+        assert $ <= 200h
+        assert end(over) - start(over) > 1
+        assert 1
+";
+
+/// What hovers say about memory: a label's bytes, a segment's and a
+/// section's place, a line's bytes, `$`, and how far an assert is from
+/// failing.
+#[test]
+fn memory_hovers() {
+    let dir = workspace("memory_hovers", &[("main.asm", SIZES_MAIN)]);
+    let (mut server, _) = start(&dir, "{}", "null");
+    server.assemble();
+    let main = uri(&dir, "main.asm");
+    let mut hover = |line, character| {
+        let (result, _) = ask(&mut server, "textDocument/hover", &at(&main, line, character, ""));
+        result["contents"]["value"].as_str().unwrap_or_default().to_string()
+    };
+    // Above the definition's line.
+    let head = |s: String| s.split("\n\n```").next().unwrap().to_string();
+    assert_eq!(head(hover(1, 1)), "`start` label at 0100h, 4 bytes to `sub`, in code");
+    assert_eq!(head(hover(3, 1)), "`sub` label at 0104h, 2 bytes to `.loop`, in code");
+    assert_eq!(head(hover(10, 1)), "`table` label at 010bh, 4 bytes, in code", "up to the code's end here");
+    assert_eq!(head(hover(13, 1)), "`buf` label at 0110h, 4 bytes, in bss");
+    assert_eq!(head(hover(14, 13)), "`over` segment at 8000h, 1 byte to 8001h, its bytes at 010fh in the image\n\n- code: 8000h-8001h, 1 byte");
+    assert_eq!(head(hover(12, 9)), "`bss`: the program's, 0110h-0114h, 4 bytes");
+    assert_eq!(head(hover(13, 9)), "`ds`: 4 bytes at 0110h, in bss");
+    assert_eq!(head(hover(11, 9)), "`dw`: 2 bytes at 010dh, in code");
+    assert_eq!(head(hover(5, 9)), "`jnz .loop`: opcode 0c2h, 3 bytes, 10 cycles", "an instruction's own");
+    assert!(head(hover(10, 9)).starts_with("`two` macro"));
+    assert!(hover(10, 9).ends_with("This use: 2 bytes at 010bh, in code"), "a macro's use");
+    assert_eq!(head(hover(17, 9)), "`assert`: 276 (114h) <= 512 (200h): holds, 236 to spare");
+    assert_eq!(head(hover(18, 9)), "`assert`: 1 > 1: fails, 1 over");
+    assert_eq!(head(hover(19, 9)), "`assert`: holds");
+
+    let dir = workspace("memory_hovers_here", &[("main.asm", "        org 100h\n        nop\nhere:   dw $ + 1\n")]);
+    let (mut server, _) = start(&dir, "{}", "null");
+    server.assemble();
+    let main = uri(&dir, "main.asm");
+    let (result, _) = ask(&mut server, "textDocument/hover", &at(&main, 2, 11, ""));
+    assert_eq!(result["contents"]["value"].as_str(), Some("`$` = 0101h, the line's address"));
+    assert_eq!(result["range"]["start"]["character"].as_i64(), Some(11));
 }
 
 #[test]

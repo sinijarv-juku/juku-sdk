@@ -13,6 +13,7 @@ use juku_i8080::{Data, OPS, Op};
 use juku_json::{Value, obj};
 
 use crate::names::{Def, refers};
+use crate::sizes::SECTIONS;
 use crate::project::Project;
 use crate::text::{self, Word};
 use crate::uri;
@@ -215,18 +216,57 @@ impl<'a> Query<'a> {
     /// `textDocument/hover`: a name's value, its definition and the comment
     /// on it; a number's value; an instruction's opcode, size and cycles.
     pub fn hover(&mut self, params: &Value) -> Value {
-        let Some(at) = self.at(params) else { return Value::Null };
+        let Some(at) = self.at(params) else { return self.hover_here(params) };
+        let code = text::strip_comment(&at.text).to_string();
+        let head = crate::edit::head_word(&code) == Some((at.start, at.end));
+        let lower = at.word().to_lowercase();
+        let section = SECTIONS.iter().position(|s| *s == lower);
         let text = match at.kind {
             Word::Number => number(at.word()),
+            Word::Name if head && lower == "assert" => self.assert_text(&at),
+            Word::Name if head && section.is_some() => self.section_text(&at, section.unwrap_or(0)),
             Word::Name => match self.resolve(&at) {
-                Some((name, mains)) => self.defs(&name, &mains).first().map(|d| self.describe(d)),
-                None => instruction(at.word(), &text::strip_comment(&at.text)[at.end..]),
+                Some((name, mains)) => self.defs(&name, &mains).first().map(|d| {
+                    let mut text = self.describe(d);
+                    // A label's bytes and a segment's place on its first
+                    // line; a macro's use, what it places here.
+                    if let Some((more, list)) = self.memory_text(d) {
+                        let (first, rest) = text.split_once("\n\n").unwrap_or((&text, ""));
+                        let list = if list.is_empty() { list } else { format!("\n\n{list}") };
+                        text = format!("{first}, {more}{list}\n\n{rest}").trim_end().to_string();
+                    }
+                    if head && d.kind == NameKind::Macro && let Some(here) = self.line_text(&at.path, at.first, at.word()) {
+                        text += &format!("\n\nThis use: {}", here.split_once(": ").map_or("", |(_, h)| h));
+                    }
+                    text
+                }),
+                None => instruction(at.word(), &code[at.end..]).or_else(|| if head { self.line_text(&at.path, at.first, at.word()) } else { None }),
             },
         };
         match text {
             Some(text) => obj([
                 ("contents", obj([("kind", "markdown".into()), ("value", text.into())])),
                 ("range", self.range(at.line, &at.text, at.start, at.end)),
+            ]),
+            None => Value::Null,
+        }
+    }
+
+    /// A hover on `$`: the line's address.
+    fn hover_here(&mut self, params: &Value) -> Value {
+        let Some(path) = params["textDocument"]["uri"].as_str().and_then(uri::to_path) else { return Value::Null };
+        let (Some(line), Some(character)) = (params["position"]["line"].as_i64(), params["position"]["character"].as_i64()) else { return Value::Null };
+        let line = line as usize;
+        let text = self.line(&path, line);
+        let byte = text::byte_at(&text, character as usize, self.utf8);
+        let code = text::strip_comment(&text);
+        let start = [byte, byte.saturating_sub(1)].into_iter().find(|&b| code.as_bytes().get(b) == Some(&b'$'));
+        let Some(start) = start else { return Value::Null };
+        let first = self.first_line(&path, line);
+        match self.here_text(&path, first) {
+            Some(value) => obj([
+                ("contents", obj([("kind", "markdown".into()), ("value", value.into())])),
+                ("range", self.range(line, &text, start, start + 1)),
             ]),
             None => Value::Null,
         }
