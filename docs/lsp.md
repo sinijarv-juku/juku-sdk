@@ -106,8 +106,14 @@ changed is assembled again before a question about it is answered.
     holds, 3610 to spare). An `assert` that fails shows the values as the
     source was before it.
   - Over a line's directive (`db`, `ds`), or over a macro's name where it
-    is used, what the line places: how many bytes, where, and in which
-    section. Over `$`, the line's address.
+    is used, what the line places: how many bytes, where, in which
+    section, and its cycles. Over `$`, the line's address.
+  - Over a macro's name where it is used, also its expansion there, as
+    the listing shows it: each line with the arguments put in, its
+    address, first bytes and cycles, a macro used in it indented with its
+    own lines under it, and an instruction `opt` left out marked so. At
+    most 20 lines. A line expanded more than once, in a `rept` or a
+    `for`, shows the first time and says how many there were.
 - **Hover on a variable**: over a label outside code, or an `equ` that
   is loaded or stored, who uses it, by kind of use. Each routine or macro
   that does (as the call hierarchy finds them) is listed with its lines,

@@ -14,7 +14,7 @@ use crate::{encode, expr, path};
 mod index;
 mod segments;
 mod structs;
-pub use index::{Assert, Definition, Include, Index, Layout, NameKind, Placed, Use, index};
+pub use index::{Assert, Definition, ExpandedLine, Expansion, Include, Index, Layout, NameKind, Placed, Use, index};
 use index::Record;
 pub(crate) use segments::SegKind;
 use segments::{Laid, OWN, Seg, SegmentRow};
@@ -105,6 +105,8 @@ pub(crate) struct ListLine {
     pub call: bool,
     /// An instruction OPT took out of an expansion.
     pub dropped: bool,
+    /// How many macros' expansions it is in.
+    pub depth: usize,
 }
 
 /// The bytes one line made.
@@ -937,7 +939,7 @@ impl Assembler {
         let body: Vec<Line> = m.body.iter().map(|l| Line { raw: macros::substitute(&l.raw, &binding), written: None, ..l.clone() }).collect();
 
         let at = self.listing.len();
-        self.listing.push(ListLine { addr: Some(self.here), bytes: Vec::new(), raw: call.shown().to_string(), cycles: None, call: true, dropped: false });
+        self.listing.push(ListLine { addr: Some(self.here), bytes: Vec::new(), raw: call.shown().to_string(), cycles: None, call: true, dropped: false, depth: self.depth });
         self.expansions += 1;
         self.scopes += 1;
         self.files += 1;
@@ -966,6 +968,9 @@ impl Assembler {
         let made = &self.listing[at + 1..];
         if made.iter().any(|l| !l.call && l.cycles.is_some()) {
             self.listing[at].cycles = Some(made.iter().filter(|l| !l.call).filter_map(|l| l.cycles).sum());
+        }
+        if self.depth == 0 {
+            self.note_expansion((call.path.clone(), call.number), at + 1);
         }
         Ok(())
     }
@@ -1140,12 +1145,12 @@ impl Assembler {
         if self.depth > 0 {
             return;
         }
-        self.listing.push(ListLine { addr: None, bytes: Vec::new(), raw: raw.to_string(), cycles: None, call: false, dropped: false });
+        self.listing.push(ListLine { addr: None, bytes: Vec::new(), raw: raw.to_string(), cycles: None, call: false, dropped: false, depth: self.depth });
     }
 
     /// A line of the listing with an address and no bytes.
     fn mark(&mut self, addr: i64, raw: &str) {
-        self.listing.push(ListLine { addr: Some(addr), bytes: Vec::new(), raw: raw.to_string(), cycles: None, call: false, dropped: false });
+        self.listing.push(ListLine { addr: Some(addr), bytes: Vec::new(), raw: raw.to_string(), cycles: None, call: false, dropped: false, depth: self.depth });
     }
 
     /// Puts `data` at the current address: an instruction's bytes if it has
@@ -1189,7 +1194,7 @@ impl Assembler {
             self.spans.push(Span { addr: start, len, path: path.clone(), line: *line, kind, segment: self.segment });
         }
         self.here += len;
-        self.listing.push(ListLine { addr: Some(start), bytes, raw: raw.to_string(), cycles, call: false, dropped: false });
+        self.listing.push(ListLine { addr: Some(start), bytes, raw: raw.to_string(), cycles, call: false, dropped: false, depth: self.depth });
         Ok(())
     }
 
@@ -1290,7 +1295,7 @@ impl Assembler {
         // OPT: MOV r, r does nothing, and an expansion leaves it out.
         let reg = |r: &str| r.len() == 1 && "abcdehl".contains(&r.to_lowercase());
         if self.depth > 0 && self.opt && mnemonic == "MOV" && ops.len() == 2 && reg(ops[0]) && ops[0].eq_ignore_ascii_case(ops[1]) {
-            self.listing.push(ListLine { addr: Some(self.here), bytes: Vec::new(), raw: raw.to_string(), cycles: None, call: false, dropped: true });
+            self.listing.push(ListLine { addr: Some(self.here), bytes: Vec::new(), raw: raw.to_string(), cycles: None, call: false, dropped: true, depth: self.depth });
             return Ok(());
         }
         match mnemonic.as_str() {

@@ -89,6 +89,34 @@ pub struct Assert {
     pub sides: Option<(i64, String, i64)>,
 }
 
+/// A macro's use, the outermost on its line: the lines its expansion
+/// made, as the listing shows them, and how many times the line was
+/// expanded (in a REPT or a FOR); the lines are the first time's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Expansion {
+    pub file: String,
+    pub line: usize,
+    pub lines: Vec<ExpandedLine>,
+    pub times: usize,
+}
+
+/// A line of an expansion: its text with the arguments put in, and what
+/// it placed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpandedLine {
+    pub text: String,
+    pub address: Option<i64>,
+    pub bytes: Vec<u8>,
+    pub cycles: Option<u32>,
+    /// How many macros inside the outermost one it is in: 0 for the
+    /// outermost one's own lines.
+    pub depth: usize,
+    /// It uses a macro, whose lines follow, one deeper.
+    pub call: bool,
+    /// An instruction `opt` left out.
+    pub dropped: bool,
+}
+
 /// Where a segment is: the program's own first, its name empty, then the
 /// others in the order the source first names them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,6 +157,8 @@ pub struct Index {
     /// source, the values are as the source was before it.
     pub asserts: Vec<Assert>,
     pub segments: Vec<Layout>,
+    /// Each line that uses a macro, in the order of the source.
+    pub expansions: Vec<Expansion>,
 }
 
 /// A file and a line in it.
@@ -148,6 +178,8 @@ pub(crate) struct Record {
     placed: Vec<(Place, i64, i64, Option<u32>, usize, usize)>,
     /// Each ASSERT's line, whether it holds, and its comparison.
     asserts: Vec<(Place, bool, Option<Sides>)>,
+    /// Each outermost expansion's line and the lines it made.
+    expansions: Vec<(Place, Vec<ExpandedLine>)>,
 }
 
 /// Assembles the program whose main file is `path`, as [`assemble_with`]
@@ -230,8 +262,19 @@ pub fn index(path: &Path, options: &Options) -> Index {
             Layout { name, start, end, load, sections }
         })
         .collect();
+    let mut expansions: Vec<Expansion> = Vec::new();
+    let mut lines: std::collections::HashMap<Place, usize> = std::collections::HashMap::new();
+    for ((file, line), made) in record.expansions {
+        match lines.get(&(file.clone(), line)) {
+            Some(&i) => expansions[i].times += 1,
+            None => {
+                lines.insert((file.clone(), line), expansions.len());
+                expansions.push(Expansion { file: file.to_string(), line, lines: made, times: 1 });
+            }
+        }
+    }
     let program = ran.and_then(|()| asm.program(path));
-    Index { program, definitions, uses, includes, placed, asserts, segments }
+    Index { program, definitions, uses, includes, placed, asserts, segments, expansions }
 }
 
 /// A name the source cannot write: a local label of a macro's expansion,
@@ -273,6 +316,27 @@ impl Assembler {
         if let Some(at) = &self.at {
             self.record.placed.push((at.clone(), address, size, cycles, self.segment, self.section));
         }
+    }
+
+    /// Notes the expansion of the macro used on line `at`: the listing's
+    /// lines from `first`.
+    pub(crate) fn note_expansion(&mut self, at: Place, first: usize) {
+        if !self.recording {
+            return;
+        }
+        let made = self.listing[first..]
+            .iter()
+            .map(|l| ExpandedLine {
+                text: l.raw.trim().to_string(),
+                address: l.addr,
+                bytes: l.bytes.clone(),
+                cycles: l.cycles,
+                depth: l.depth.saturating_sub(1),
+                call: l.call,
+                dropped: l.dropped,
+            })
+            .collect();
+        self.record.expansions.push((at, made));
     }
 
     /// Notes the line's ASSERT of `cond`: whether it holds and its sides,

@@ -569,7 +569,10 @@ fn memory_hovers() {
     assert_eq!(head(hover(11, 9)), "`dw`: 2 bytes at 010dh, in code");
     assert_eq!(head(hover(5, 9)), "`jnz .loop`: opcode 0c2h, 3 bytes, 10 cycles", "an instruction's own");
     assert!(head(hover(10, 9)).starts_with("`two` macro"));
-    assert!(hover(10, 9).ends_with("This use: 2 bytes at 010bh, in code"), "a macro's use");
+    let use_hover = hover(10, 9);
+    assert!(use_hover.contains("\n\nThis use: 2 bytes at 010bh, in code\n\n"), "a macro's use: {use_hover}");
+    let expansion = format!("Its expansion:\n\n```juku-asm\n{:<31} ; 010bh  01 02\n```", "    db 1, 2");
+    assert!(use_hover.ends_with(&expansion), "{use_hover}");
     assert_eq!(head(hover(17, 9)), "`assert`: 276 (114h) <= 512 (200h): holds, 236 to spare");
     assert_eq!(head(hover(18, 9)), "`assert`: 1 > 1: fails, 1 over");
     assert_eq!(head(hover(19, 9)), "`assert`: holds");

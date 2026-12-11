@@ -38,8 +38,9 @@ The same code is a Rust library, `crates/asm`:
   where each name is defined and used, what each `include` includes, and
   what each line places in memory, at which address, in which segment
   and section, and in how many cycles. It also lists where each segment
-  and its sections are, and each `assert` with whether it holds and, for
-  a comparison, the values of its two sides. When the source has an error, it still lists the names that the
+  and its sections are, each `assert` with whether it holds and, for a
+  comparison, the values of its two sides, and each macro's use with the
+  lines its expansion made, as the listing shows them. When the source has an error, it still lists the names that the
   lines without errors define and use.
 
 `crates/asm/tests/demos/` has example programs. `cargo test` assembles

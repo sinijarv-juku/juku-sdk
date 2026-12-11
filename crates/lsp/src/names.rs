@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use juku_asm::{HEADER_PREFIX, Index, Layout, NameKind};
+use juku_asm::{ExpandedLine, HEADER_PREFIX, Index, Layout, NameKind};
 
 use crate::uri::normal;
 
@@ -41,6 +41,18 @@ pub struct Names {
     pub asserts: Vec<AssertAt>,
     /// Where each segment is, the program's own first.
     pub segments: Vec<Layout>,
+    /// Each line that uses a macro: its expansion's lines, and how many
+    /// times it was expanded.
+    pub expansions: Vec<Expanded>,
+}
+
+/// A macro's use and the lines its expansion made, the first time.
+#[derive(Clone, Debug)]
+pub struct Expanded {
+    pub path: PathBuf,
+    pub line: usize,
+    pub lines: Vec<ExpandedLine>,
+    pub times: usize,
 }
 
 /// An `assert`: whether it holds, and a comparison's two sides and
@@ -111,7 +123,12 @@ impl Names {
             .collect();
         let asserts =
             index.asserts.iter().map(|a| AssertAt { path: path(&a.file), line: a.line - 1, holds: a.holds, sides: a.sides.clone() }).collect();
-        Names { defs, uses, namespaces, placed, asserts, segments: index.segments.clone() }
+        let expansions = index
+            .expansions
+            .iter()
+            .map(|e| Expanded { path: path(&e.file), line: e.line - 1, lines: e.lines.clone(), times: e.times })
+            .collect();
+        Names { defs, uses, namespaces, placed, asserts, segments: index.segments.clone(), expansions }
     }
 
     /// `name` as file `path` writes it: without the file's namespace.

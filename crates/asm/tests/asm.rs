@@ -1324,6 +1324,50 @@ buf     ds 4
     assert_eq!(lines, [(2, 0, 0), (4, 0, 1), (6, 1, 0), (8, 1, 3), (11, 0, 3)]);
 }
 
+/// Each macro use's expansion: its lines with the arguments put in, a
+/// macro used in it and that one's lines, and how many times the line was
+/// expanded.
+#[test]
+fn index_of_expansions() {
+    let source = "inner   macro
+        mov a, a
+        nop
+        endm
+two     macro v
+        mvi a, v
+        inner
+        endm
+        org 100h
+        two 5
+        rept 2
+        two 1
+        endm
+";
+    let dir = write("index_expansions", &[("p.asm", source)]);
+    let index = juku_asm::index(&dir.join("p.asm"), &Options::default());
+    let shown: Vec<_> = index
+        .expansions
+        .iter()
+        .map(|e| (e.line, e.times, e.lines.iter().map(|l| (l.text.as_str(), l.address, l.bytes.clone(), l.cycles, l.depth, l.call, l.dropped)).collect::<Vec<_>>()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                10,
+                1,
+                vec![
+                    ("mvi a, 5", Some(0x100), vec![0x3E, 5], Some(7), 0, false, false),
+                    ("inner", Some(0x102), vec![], Some(4), 0, true, false),
+                    ("mov a, a", Some(0x102), vec![], None, 1, false, true),
+                    ("nop", Some(0x102), vec![0], Some(4), 1, false, false),
+                ]
+            ),
+            (12, 2, vec![("mvi a, 1", Some(0x103), vec![0x3E, 1], Some(7), 0, false, false), ("inner", Some(0x105), vec![], Some(4), 0, true, false), ("mov a, a", Some(0x105), vec![], None, 1, false, true), ("nop", Some(0x105), vec![0], Some(4), 1, false, false)]),
+        ]
+    );
+}
+
 /// Each ASSERT: whether it holds, and a comparison's two sides; one that
 /// fails has them too.
 #[test]

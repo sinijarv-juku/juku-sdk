@@ -241,6 +241,9 @@ impl<'a> Query<'a> {
                     if head && d.kind == NameKind::Macro && let Some(here) = self.line_text(&at.path, at.first, at.word()) {
                         text += &format!("\n\nThis use: {}", here.split_once(": ").map_or("", |(_, h)| h));
                     }
+                    if head && d.kind == NameKind::Macro && let Some(expansion) = self.expansion_text(&at.path, at.first) {
+                        text += &format!("\n\n{expansion}");
+                    }
                     text
                 }),
                 None => instruction(at.word(), &code[at.end..]).or_else(|| if head { self.line_text(&at.path, at.first, at.word()) } else { None }),

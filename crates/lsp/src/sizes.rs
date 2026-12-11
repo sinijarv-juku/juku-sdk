@@ -12,6 +12,9 @@ use crate::names::{Def, Names, refers};
 use crate::navigate::{At, CONDITIONAL, Query, hex_digits};
 use crate::text::{self, Word};
 
+/// Most lines of an expansion a hover shows.
+const MOST_LINES: usize = 20;
+
 /// How many cycles fewer a conditional call or return takes when it is not
 /// taken: 11 for 17, 5 for 11.
 const NOT_TAKEN: u32 = 6;
@@ -65,7 +68,35 @@ impl<'a> Query<'a> {
     /// A line's own hover, where nothing else says more: what it places.
     pub(crate) fn line_text(&self, path: &Path, line: usize, word: &str) -> Option<String> {
         let p = self.programs_with(path).into_iter().find_map(|n| n.placed.iter().find(|p| p.path == path && p.line == line))?;
-        Some(format!("`{word}`: {} at {}, in {}", amount(p.size), address(p.address), SECTIONS[p.section]))
+        let cycles = p.cycles.map_or(String::new(), |c| format!(", {c} cycles"));
+        Some(format!("`{word}`: {} at {}, in {}{cycles}", amount(p.size), address(p.address), SECTIONS[p.section]))
+    }
+
+    /// The expansion of the macro used on line `line` of `path`, as a code
+    /// block: each line with its address, first bytes and cycles, as the
+    /// listing has them.
+    pub(crate) fn expansion_text(&self, path: &Path, line: usize) -> Option<String> {
+        let e = self.programs_with(path).into_iter().find_map(|n| n.expansions.iter().find(|e| e.path == path && e.line == line))?;
+        let mut rows = Vec::new();
+        for l in e.lines.iter().take(MOST_LINES) {
+            let text = format!("{}{}", "    ".repeat(l.depth + 1), l.text);
+            let mut what = l.address.map_or(String::new(), address);
+            if l.dropped {
+                what += "  (left out)";
+            } else if !l.bytes.is_empty() {
+                let hexes: Vec<String> = l.bytes.iter().take(4).map(|b| format!("{b:02x}")).collect();
+                what += &format!("  {}{}", hexes.join(" "), if l.bytes.len() > 4 { " …" } else { "" });
+            }
+            if let Some(c) = l.cycles {
+                what += &format!("  {c} cycles");
+            }
+            rows.push(format!("{text:<31} ; {what}"));
+        }
+        if e.lines.len() > MOST_LINES {
+            rows.push(format!("; and {} lines more", e.lines.len() - MOST_LINES));
+        }
+        let times = if e.times > 1 { format!(", the first of {} times", e.times) } else { String::new() };
+        Some(format!("Its expansion{times}:\n\n```juku-asm\n{}\n```", rows.join("\n")))
     }
 
     /// `$` on a line: its address.
