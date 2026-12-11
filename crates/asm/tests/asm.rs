@@ -1293,6 +1293,61 @@ buf     ds 4
     let index = juku_asm::index(&dir.join("p.asm"), &Options::default());
     let placed: Vec<_> = index.placed.iter().map(|p| (p.line, p.address, p.size, p.cycles)).collect();
     assert_eq!(placed, [(6, 0x100, 3, Some(11)), (8, 0x103, 3, Some(15)), (10, 0x106, 2, None), (12, 0x108, 4, None)]);
+    let sections: Vec<_> = index.placed.iter().map(|p| (p.segment, p.section)).collect();
+    assert_eq!(sections, [(0, 0), (0, 0), (0, 0), (0, 3)]);
+}
+
+/// Where each segment and its sections are, and each line's segment: the
+/// program's own first, its name empty.
+#[test]
+fn index_of_segments() {
+    let source = "        org 100h
+        nop
+        const
+        db 1, 2
+        seg over, at 8000h
+        mvi a, 1
+        bss
+tmp:    ds 3
+        seg ~
+        bss
+buf     ds 4
+";
+    let dir = write("index_segments", &[("p.asm", source)]);
+    let index = juku_asm::index(&dir.join("p.asm"), &Options::default());
+    let own = &index.segments[0];
+    assert_eq!((own.name.as_str(), own.start, own.sections[0], own.sections[1]), ("", 0x100, (0x100, 0x101), (0x101, 0x103)));
+    let over = &index.segments[1];
+    assert_eq!((over.name.as_str(), over.start, over.end, over.load), ("over", 0x8000, 0x8005, 0x103));
+    assert_eq!((over.sections[0], over.sections[3]), ((0x8000, 0x8002), (0x8002, 0x8005)));
+    let lines: Vec<_> = index.placed.iter().map(|p| (p.line, p.segment, p.section)).collect();
+    assert_eq!(lines, [(2, 0, 0), (4, 0, 1), (6, 1, 0), (8, 1, 3), (11, 0, 3)]);
+}
+
+/// Each ASSERT: whether it holds, and a comparison's two sides; one that
+/// fails has them too.
+#[test]
+fn index_of_asserts() {
+    let source = "        org 100h
+        ds 10
+        assert $ <= 200h, 'fits'
+        assert high($) == 1 & 1
+        assert 3
+        seg over, at 8000h
+        db 1
+        seg ~
+        assert end(over) - start(over) == 1
+";
+    let dir = write("index_asserts", &[("p.asm", source)]);
+    let index = juku_asm::index(&dir.join("p.asm"), &Options::default());
+    let asserts: Vec<_> = index.asserts.iter().map(|a| (a.line, a.holds, a.sides.clone())).collect();
+    assert_eq!(asserts, [(3, true, Some((0x10A, "<=".into(), 0x200))), (4, true, None), (5, true, None), (9, true, Some((1, "==".into(), 1)))]);
+
+    let dir = write("index_asserts_fail", &[("p.asm", "        org 100h\nend:    ds 300h\n        assert end+300h < 300h\n")]);
+    let index = juku_asm::index(&dir.join("p.asm"), &Options::default());
+    assert!(index.program.is_err());
+    let asserts: Vec<_> = index.asserts.iter().map(|a| (a.line, a.holds, a.sides.clone())).collect();
+    assert_eq!(asserts, [(3, false, Some((0x400, "<".into(), 0x300)))]);
 }
 
 /// SAMEPAGE ... ENDSAMEPAGE: the lines between are in one page, padded to

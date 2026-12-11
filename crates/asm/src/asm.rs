@@ -14,7 +14,7 @@ use crate::{encode, expr, path};
 mod index;
 mod segments;
 mod structs;
-pub use index::{Definition, Include, Index, NameKind, Placed, Use, index};
+pub use index::{Assert, Definition, Include, Index, Layout, NameKind, Placed, Use, index};
 use index::Record;
 pub(crate) use segments::SegKind;
 use segments::{Laid, OWN, Seg, SegmentRow};
@@ -1371,6 +1371,9 @@ impl Assembler {
                 return self.emit(data.into_iter().map(i64::from).collect(), raw, None);
             }
             "ASSERT" => {
+                if let Some(cond) = ops.first() {
+                    self.note_assert(cond);
+                }
                 if self.last_pass {
                     let cond = ops.first().ok_or_else(|| Error::new("ASSERT takes an expression"))?;
                     if self.ev(cond)? == 0 {

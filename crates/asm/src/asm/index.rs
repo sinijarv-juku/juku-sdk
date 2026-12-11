@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::rc::Rc;
 
+use super::segments::OWN;
 use super::{Assembler, CALLERS, Options, Program, Result};
 
 /// What a name is.
@@ -72,6 +73,36 @@ pub struct Placed {
     /// The cycles of its instructions, if it has any: the taken count for a
     /// conditional call or return, as the listing has it.
     pub cycles: Option<u32>,
+    /// The segment it is in, an index into [`Index::segments`], and the
+    /// section: 0 to 3 for CODE, CONST, DATA and BSS.
+    pub segment: usize,
+    pub section: usize,
+}
+
+/// An ASSERT: whether it holds and, if its expression is one comparison,
+/// the two sides' values and the operator (`<=`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assert {
+    pub file: String,
+    pub line: usize,
+    pub holds: bool,
+    pub sides: Option<(i64, String, i64)>,
+}
+
+/// Where a segment is: the program's own first, its name empty, then the
+/// others in the order the source first names them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layout {
+    /// Its full name.
+    pub name: String,
+    /// Where it runs, from its first section's start to its last one's
+    /// end, and where its bytes are in the image.
+    pub start: i64,
+    pub end: i64,
+    pub load: i64,
+    /// Each section's start and end: CODE, CONST, DATA and BSS. An empty
+    /// one starts where it ends.
+    pub sections: [(i64, i64); 4],
 }
 
 /// A program's names, where each is defined and used, and the files it
@@ -94,10 +125,16 @@ pub struct Index {
     pub includes: Vec<Include>,
     /// What each line places, in the order of the source.
     pub placed: Vec<Placed>,
+    /// Each ASSERT, in the order of the source. With an error in the
+    /// source, the values are as the source was before it.
+    pub asserts: Vec<Assert>,
+    pub segments: Vec<Layout>,
 }
 
 /// A file and a line in it.
 type Place = (Rc<str>, usize);
+/// A comparison's two sides and its operator.
+type Sides = (i64, String, i64);
 
 /// What one pass found: names with the files and lines.
 #[derive(Default)]
@@ -106,8 +143,11 @@ pub(crate) struct Record {
     uses: Vec<(String, Place)>,
     /// Each INCLUDE's line, the file it includes, and the namespace.
     includes: Vec<(Place, Rc<str>, Option<String>)>,
-    /// Bytes placed: the line, the address, the count, the cycles.
-    placed: Vec<(Place, i64, i64, Option<u32>)>,
+    /// Bytes placed: the line, the address, the count, the cycles, the
+    /// segment and the section.
+    placed: Vec<(Place, i64, i64, Option<u32>, usize, usize)>,
+    /// Each ASSERT's line, whether it holds, and its comparison.
+    asserts: Vec<(Place, bool, Option<Sides>)>,
 }
 
 /// Assembles the program whose main file is `path`, as [`assemble_with`]
@@ -156,7 +196,7 @@ pub fn index(path: &Path, options: &Options) -> Index {
     // Each line once: its first address, and all it places.
     let mut placed: Vec<Placed> = Vec::new();
     let mut lines: std::collections::HashMap<Place, usize> = std::collections::HashMap::new();
-    for ((file, line), address, size, cycles) in record.placed {
+    for ((file, line), address, size, cycles, segment, section) in record.placed {
         match lines.get(&(file.clone(), line)) {
             Some(&i) => {
                 let p = &mut placed[i];
@@ -168,12 +208,30 @@ pub fn index(path: &Path, options: &Options) -> Index {
             }
             None => {
                 lines.insert((file.clone(), line), placed.len());
-                placed.push(Placed { file: file.to_string(), line, address, size, cycles });
+                placed.push(Placed { file: file.to_string(), line, address, size, cycles, segment, section });
             }
         }
     }
+    let mut seen = HashSet::new();
+    let asserts = record
+        .asserts
+        .into_iter()
+        .filter(|(place, ..)| seen.insert(place.clone()))
+        .map(|((file, line), holds, sides)| Assert { file: file.to_string(), line, holds, sides })
+        .collect();
+    let segments = (0..asm.segs.len())
+        .map(|i| {
+            let name = if asm.segs[i].name == OWN { String::new() } else { asm.segs[i].name.clone() };
+            let mut sections = [(0, 0); 4];
+            for (s, b) in sections.iter_mut().enumerate() {
+                *b = (asm.bound(0, i, Some(s), false).v, asm.bound(1, i, Some(s), false).v);
+            }
+            let [start, end, _, load] = [0, 1, 2, 3].map(|what| asm.bound(what, i, None, false).v);
+            Layout { name, start, end, load, sections }
+        })
+        .collect();
     let program = ran.and_then(|()| asm.program(path));
-    Index { program, definitions, uses, includes, placed }
+    Index { program, definitions, uses, includes, placed, asserts, segments }
 }
 
 /// A name the source cannot write: a local label of a macro's expansion,
@@ -213,7 +271,23 @@ impl Assembler {
             return;
         }
         if let Some(at) = &self.at {
-            self.record.placed.push((at.clone(), address, size, cycles));
+            self.record.placed.push((at.clone(), address, size, cycles, self.segment, self.section));
+        }
+    }
+
+    /// Notes the line's ASSERT of `cond`: whether it holds and its sides,
+    /// with what is known so far, changing nothing else.
+    pub(crate) fn note_assert(&mut self, cond: &str) {
+        if !self.recording {
+            return;
+        }
+        let Some(at) = self.shown_at.clone() else { return };
+        let unresolved = self.unresolved;
+        let holds = self.ev(cond).map(|v| v != 0);
+        let sides = crate::expr::comparison(cond, self).ok().flatten();
+        self.unresolved = unresolved;
+        if let Ok(holds) = holds {
+            self.record.asserts.push((at, holds, sides));
         }
     }
 

@@ -36,8 +36,10 @@ The same code is a Rust library, `crates/asm`:
   is wrong (`Error::message`).
 - `juku_asm::index` is for editors. It assembles a program and lists
   where each name is defined and used, what each `include` includes, and
-  what each line places in memory, at which address and in how many
-  cycles. When the source has an error, it still lists the names that the
+  what each line places in memory, at which address, in which segment
+  and section, and in how many cycles. It also lists where each segment
+  and its sections are, and each `assert` with whether it holds and, for
+  a comparison, the values of its two sides. When the source has an error, it still lists the names that the
   lines without errors define and use.
 
 `crates/asm/tests/demos/` has example programs. `cargo test` assembles

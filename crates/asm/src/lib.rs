@@ -98,5 +98,5 @@ mod macros;
 mod output;
 mod path;
 
-pub use asm::{Definition, Error, Include, Index, NameKind, Options, Placed, Program, Use, assemble, assemble_with, index, names};
+pub use asm::{Assert, Definition, Error, Include, Index, Layout, NameKind, Options, Placed, Program, Use, assemble, assemble_with, index, names};
 pub use headers::{HEADERS, PREFIX as HEADER_PREFIX, header};

@@ -110,6 +110,20 @@ pub(crate) fn eval(text: &str, asm: &mut Assembler) -> Result<Val> {
     Ok(v)
 }
 
+/// The two sides of `text` and its operator, if it is one comparison and
+/// nothing more (`a <= b`), as [`eval`] finds them.
+pub(crate) fn comparison(text: &str, asm: &mut Assembler) -> Result<Option<(i64, String, i64)>> {
+    let tokens = tokens(text, asm)?;
+    let mut e = Expr { tokens, pos: 0, asm };
+    let left = e.binary(4)?;
+    let Some(Token::Op(op)) = e.take() else { return Ok(None) };
+    if !LEVELS[3].contains(&op) {
+        return Ok(None);
+    }
+    let right = e.binary(4)?;
+    Ok((e.pos == e.tokens.len()).then(|| (left.v, op.to_string(), right.v)))
+}
+
 fn tokens<'a>(text: &'a str, asm: &Assembler) -> Result<Vec<Token<'a>>> {
     let mut out = Vec::new();
     let mut s = text.trim_start();
