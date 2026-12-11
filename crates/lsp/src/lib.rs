@@ -14,6 +14,7 @@
 //! (`names.rs`) answers the questions about them (`navigate.rs`) and helps
 //! write source (`edit.rs`).
 
+mod calls;
 mod edit;
 mod names;
 mod navigate;

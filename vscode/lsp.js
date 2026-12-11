@@ -40,6 +40,14 @@ function documentSymbol(s) {
     return symbol;
 }
 
+// A call hierarchy item, with the server's own, which is what it is asked
+// about.
+function callItem(s) {
+    const item = new vscode.CallHierarchyItem(symbolKind(s.kind), s.name, s.detail || '', vscode.Uri.parse(s.uri), range(s.range), range(s.selectionRange));
+    item.lsp = s;
+    return item;
+}
+
 class Client {
     constructor() {
         this.output = vscode.window.createOutputChannel('Juku Language Server');
@@ -256,6 +264,19 @@ function providers(client) {
             async provideWorkspaceSymbols(query) {
                 const result = (await client.ask('workspace/symbol', { query })) || [];
                 return result.map((s) => new vscode.SymbolInformation(s.name, symbolKind(s.kind), s.containerName || '', location(s.location)));
+            },
+        }),
+        vscode.languages.registerCallHierarchyProvider(SELECTOR, {
+            async prepareCallHierarchy(doc, pos) {
+                return ((await client.ask('textDocument/prepareCallHierarchy', at(doc, pos))) || []).map(callItem);
+            },
+            async provideCallHierarchyIncomingCalls(item) {
+                const result = (await client.ask('callHierarchy/incomingCalls', { item: item.lsp })) || [];
+                return result.map((c) => new vscode.CallHierarchyIncomingCall(callItem(c.from), c.fromRanges.map(range)));
+            },
+            async provideCallHierarchyOutgoingCalls(item) {
+                const result = (await client.ask('callHierarchy/outgoingCalls', { item: item.lsp })) || [];
+                return result.map((c) => new vscode.CallHierarchyOutgoingCall(callItem(c.to), c.fromRanges.map(range)));
             },
         }),
         vscode.languages.registerCompletionItemProvider(

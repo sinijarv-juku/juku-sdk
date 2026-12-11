@@ -55,8 +55,9 @@ is based on, or that it should.
   Its errors are juku-asm's, unchanged.
   `names.rs` keeps each main file's names; `navigate.rs` answers
   definition, references, hover and symbols from them, a word matched to
-  a name by the uses the index has on its line; `edit.rs` completion,
-  operands, rename, folding and inlay hints.
+  a name by the uses the index has on its line; `calls.rs` the call
+  hierarchy, from those uses and the lines' mnemonics; `edit.rs`
+  completion, operands, rename, folding and inlay hints.
 - `crates/json` is `juku-json`, a library: JSON values, their parser and
   writer, and the `Content-Length` framing DAP and LSP share
   (`frame.rs`). juku-emu's debug server is built on it, so juku-emu's app

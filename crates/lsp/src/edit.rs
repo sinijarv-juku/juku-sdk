@@ -49,17 +49,28 @@ enum Role<'t> {
 /// The role of a word that starts at byte `start` of `line`, and where
 /// the head word of the line ends.
 fn role(line: &str, start: usize) -> (Role<'_>, usize) {
-    let words: Vec<(usize, usize)> = text::words(line).into_iter().filter(|w| w.0 == Word::Name).map(|(_, s, e)| (s, e)).collect();
-    // A label in the first column, `@:` too, comes before the head word.
-    let labelled = line.starts_with(|c: char| !c.is_whitespace()) && words.first().is_some_and(|w| w.0 == 0);
-    let head = if labelled { words.get(1) } else { words.first() };
-    if start == 0 && labelled {
+    if start == 0 && labelled(line) {
         return (Role::Label, 0);
     }
-    match head {
-        Some(&(s, e)) if start > e => (Role::Operands(&line[s..e]), e),
+    match head_word(line) {
+        Some((s, e)) if start > e => (Role::Operands(&line[s..e]), e),
         _ => (Role::Head, 0),
     }
+}
+
+/// `line` starts with a label in the first column, `@:` too.
+fn labelled(line: &str) -> bool {
+    line.starts_with(|c: char| !c.is_whitespace()) && text::words(line).first().is_some_and(|w| w.0 == Word::Name && w.1 == 0)
+}
+
+/// Where `line`'s head word is, its mnemonic, directive or macro: the
+/// first name, or the second after a label in the first column.
+pub(crate) fn head_word(line: &str) -> Option<(usize, usize)> {
+    let mut words = text::words(line).into_iter().filter(|w| w.0 == Word::Name).map(|(_, s, e)| (s, e));
+    if labelled(line) {
+        words.next();
+    }
+    words.next()
 }
 
 /// `name` is one a renamed name can be: no mnemonic, directive or

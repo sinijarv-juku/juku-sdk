@@ -98,7 +98,7 @@ impl<'a> Query<'a> {
     }
 
     /// How many lines `path` has.
-    fn line_count(&mut self, path: &Path) -> usize {
+    pub(crate) fn line_count(&mut self, path: &Path) -> usize {
         self.line(path, 0);
         text::split_lines(&self.texts[path]).len()
     }
@@ -318,7 +318,7 @@ impl<'a> Query<'a> {
     }
 
     /// `d` as a DocumentSymbol, named `shown`.
-    fn symbol(&mut self, d: &Def, shown: &str) -> Value {
+    pub(crate) fn symbol(&mut self, d: &Def, shown: &str) -> Value {
         let (text, found) = self.words_for(&d.path, d.line, &d.name);
         let code = code_span(&text);
         let (start, end) = found.first().copied().unwrap_or(code);

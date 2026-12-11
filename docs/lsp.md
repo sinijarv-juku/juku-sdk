@@ -64,6 +64,17 @@ changed is assembled again before a question about it is answered.
 - **Find references** lists the words that use the name, in every file of
   the programs that have it; a use in a macro's expansion is listed on the
   macro's line that has the name.
+- **Call hierarchy** shows who calls a label, an `equ` or a macro, and
+  what a routine or a macro calls. A call is a `call` or a conditional
+  call, a `jmp` or a conditional jump, whose operand is the name, or a
+  macro's use. A routine is a label in the first column whose name has no
+  local part (`main`, `rb.tto`, not `main.loop`), with the lines below it
+  up to the next one; a line between `macro` and its `endm` is the
+  macro's, so a `call` in a macro is the macro's call, and the lines that
+  use the macro call it. A jump to the routine itself or to one of its
+  local labels is the routine's own flow, not a call. Taking an address
+  (`lxi h, table`, `dw handler`) is not a call either: find references
+  lists those.
 - **Hover** shows a name's value (a label's address, an `equ`'s value in
   hex and decimal, a field's offset, a struct's size, where a segment
   starts), its definition's

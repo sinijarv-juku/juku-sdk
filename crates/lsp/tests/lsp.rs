@@ -431,6 +431,95 @@ fn hovers() {
     assert_eq!(hover(5, 12), None, "a register");
 }
 
+const CALLS_MAIN: &str = "        include 'rombios.inc' as rb
+        include 'lib.asm' as lib
+beep    macro
+        call sound
+        endm
+        org 100h
+start:  call setup
+        beep
+        jmp main
+setup:  mvi a, 1
+.wait:  dcr a
+        jnz .wait
+        jz main
+        ret
+main:   call rb.tto
+        call lib.helper
+        cz setup
+        jmp start
+sound:  lxi h, setup
+        ret
+";
+
+fn calls_workspace(test: &str) -> (PathBuf, Server, String) {
+    let dir = workspace(test, &[("main.asm", CALLS_MAIN), ("lib.asm", "helper: jmp .x\n.x:     ret\n")]);
+    let (mut server, _) = start(&dir, "{}", "null");
+    assert!(server.assemble().is_empty(), "no errors");
+    let main = uri(&dir, "main.asm");
+    (dir, server, main)
+}
+
+/// The call hierarchy item at `line` and `character` of `uri`.
+fn call_item(server: &mut Server, uri: &str, line: usize, character: usize) -> Value {
+    let (items, _) = ask(server, "textDocument/prepareCallHierarchy", &at(uri, line, character, ""));
+    items.as_array().first().cloned().unwrap_or(Value::Null)
+}
+
+/// The incoming or outgoing calls of `item`: each other end's name, and
+/// the lines of the calls.
+fn calls_of(server: &mut Server, item: &Value, way: &str) -> Vec<(String, Vec<i64>)> {
+    let params = format!(r#"{{"item":{}}}"#, item.to_json());
+    let (result, _) = ask(server, &format!("callHierarchy/{way}Calls"), &params);
+    let end = if way == "incoming" { "from" } else { "to" };
+    result
+        .as_array()
+        .iter()
+        .map(|c| {
+            let lines = c["fromRanges"].as_array().iter().map(|r| r["start"]["line"].as_i64().unwrap()).collect();
+            (c[end]["name"].as_str().unwrap().to_string(), lines)
+        })
+        .collect()
+}
+
+#[test]
+fn call_hierarchy() {
+    let (_, mut server, main) = calls_workspace("call_hierarchy");
+    let item = |s: &mut Server, line, character| call_item(s, &main, line, character);
+    let named = |list: &[(&str, &[i64])]| list.iter().map(|(n, l)| (n.to_string(), l.to_vec())).collect::<Vec<_>>();
+
+    let setup = item(&mut server, 9, 1);
+    assert_eq!(setup["name"].as_str(), Some("setup"));
+    assert_eq!(setup["kind"].as_i64(), Some(12));
+    assert_eq!(setup["selectionRange"]["start"]["line"].as_i64(), Some(9));
+    // Called by start and main; taking its address is no call.
+    assert_eq!(calls_of(&mut server, &setup, "incoming"), named(&[("start", &[6]), ("main", &[16])]));
+    // Its own loop is no call; its jump to main is.
+    assert_eq!(calls_of(&mut server, &setup, "outgoing"), named(&[("main", &[12])]));
+
+    let main_item = item(&mut server, 14, 1);
+    assert_eq!(calls_of(&mut server, &main_item, "incoming"), named(&[("start", &[8]), ("setup", &[12])]));
+    assert_eq!(calls_of(&mut server, &main_item, "outgoing"), named(&[("rb.tto", &[14]), ("lib.helper", &[15]), ("setup", &[16]), ("start", &[17])]));
+
+    // A macro: called where it is used, and calling from its own lines.
+    let beep = item(&mut server, 2, 1);
+    assert_eq!((beep["name"].as_str(), beep["kind"].as_i64()), (Some("beep"), Some(6)));
+    assert_eq!(calls_of(&mut server, &beep, "incoming"), named(&[("start", &[7])]));
+    assert_eq!(calls_of(&mut server, &beep, "outgoing"), named(&[("sound", &[3])]));
+    let sound = item(&mut server, 18, 1);
+    assert_eq!(calls_of(&mut server, &sound, "incoming"), named(&[("beep", &[3])]));
+    let start = item(&mut server, 6, 1);
+    assert_eq!(calls_of(&mut server, &start, "outgoing"), named(&[("setup", &[6]), ("beep", &[7]), ("main", &[8])]));
+
+    // From a use: the name it is, in an included file too.
+    let helper = item(&mut server, 15, 18);
+    assert_eq!(helper["name"].as_str(), Some("lib.helper"));
+    assert!(helper["uri"].as_str().unwrap().ends_with("lib.asm"));
+    assert_eq!(calls_of(&mut server, &helper, "outgoing"), named(&[]), "its jump to .x is its own");
+    assert!(item(&mut server, 9, 10).is_null(), "a register");
+}
+
 #[test]
 fn symbols() {
     let (dir, mut server) = names_workspace("symbols");

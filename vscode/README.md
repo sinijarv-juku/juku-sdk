@@ -5,8 +5,8 @@ Writing and debugging Juku programs in VS Code:
 - the language `juku-asm` for `.asm` and `.inc` files: juku-asm's syntax,
   colored, and breakpoints;
 - with the SDK's language server, `juku-lsp`: juku-asm's errors as the
-  source is typed, going to a name's definition and uses, hovers with
-  values and comments, the outline, completion, operands, renaming,
+  source is typed, going to a name's definition and uses, who calls a
+  routine and what it calls, hovers with values and comments, the outline, completion, operands, renaming,
   folding, and each line's address and cycles ([docs/lsp.md](../docs/lsp.md));
 - **Juku: Build**, which assembles the program being edited with `juku-asm`;
 - the debug type `juku`, which connects VS Code to the debug server of the
