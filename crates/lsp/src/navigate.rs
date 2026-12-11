@@ -499,8 +499,19 @@ pub(crate) fn operand_shape(mn: &str) -> Option<Vec<&'static str>> {
 pub(crate) const CONDITIONAL: [&str; 16] = ["CNZ", "CZ", "CNC", "CC", "CPO", "CPE", "CP", "CM", "RNZ", "RZ", "RNC", "RC", "RPO", "RPE", "RP", "RM"];
 
 /// What mnemonic `word` is, with the operands `operands` written after it:
-/// the opcode, size and cycles of that instruction, or of its forms.
+/// the opcode, size and cycles of that instruction, or of its forms, and
+/// what it does.
 fn instruction(word: &str, operands: &str) -> Option<String> {
+    let mn = word.to_uppercase();
+    let (text, regs) = instruction_head(word, operands)?;
+    let first = OPS.iter().find(|op| op.documented && op.mnemonic == mn)?;
+    let what = crate::mnemonics::describe(&mn, regs.as_deref(), first.reg_count(), first.pairs)?;
+    Some(format!("{text}\n\n{what}"))
+}
+
+/// The first line of `instruction`'s text, and the register operands, if
+/// they are those of one of the mnemonic's forms.
+fn instruction_head(word: &str, operands: &str) -> Option<(String, Option<Vec<&'static str>>)> {
     let mn = word.to_uppercase();
     let forms: Vec<(usize, &Op)> = OPS.iter().enumerate().filter(|(_, op)| op.documented && op.mnemonic == mn).collect();
     let first = forms.first()?.1;
@@ -511,7 +522,8 @@ fn instruction(word: &str, operands: &str) -> Option<String> {
     if let Some((code, op)) = exact {
         let shown = if given.is_empty() { word.to_string() } else { format!("{word} {}", operands.trim()) };
         let opcode = hex_digits(*code as i64, 2);
-        return Some(format!("`{shown}`: opcode {opcode}, {}, {} cycles{taken}", size(op), op.cycles));
+        let regs = op.regs[..op.reg_count()].to_vec();
+        return Some((format!("`{shown}`: opcode {opcode}, {}, {} cycles{taken}", size(op), op.cycles), Some(regs)));
     }
     let shape = operand_shape(&mn).unwrap_or_default();
     let mut cycles: Vec<u8> = forms.iter().map(|(_, op)| op.cycles).collect();
@@ -526,7 +538,7 @@ fn instruction(word: &str, operands: &str) -> Option<String> {
     if !shape.is_empty() {
         shown += &format!(" {}", shape.join(", "));
     }
-    Some(format!("`{shown}`: {}, {cycles} cycles{taken}", size(first)))
+    Some((format!("`{shown}`: {}, {cycles} cycles{taken}", size(first)), None))
 }
 
 #[cfg(test)]
@@ -544,15 +556,24 @@ mod tests {
         assert_eq!(number("12x"), None);
     }
 
+    /// `instruction`'s first line.
+    fn head(word: &str, operands: &str) -> String {
+        instruction(word, operands).unwrap().split("\n\n").next().unwrap().to_string()
+    }
+
     #[test]
     fn instructions() {
-        assert_eq!(instruction("mov", " a, m").unwrap(), "`mov a, m`: opcode 7eh, 1 byte, 7 cycles");
-        assert_eq!(instruction("MVI", " A, COUNT").unwrap(), "`MVI A, COUNT`: opcode 3eh, 2 bytes, 7 cycles");
-        assert_eq!(instruction("nop", "").unwrap(), "`nop`: opcode 00h, 1 byte, 4 cycles");
-        assert_eq!(instruction("ret", "").unwrap(), "`ret`: opcode 0c9h, 1 byte, 10 cycles");
-        assert_eq!(instruction("cnz", " x").unwrap(), "`cnz x`: opcode 0c4h, 3 bytes, 17 cycles, when taken");
-        assert_eq!(instruction("mov", "").unwrap(), "`mov r, r`: 1 byte, 5 or 7 cycles");
-        assert_eq!(instruction("push", " q").unwrap(), "`push rp`: 1 byte, 11 cycles");
+        assert_eq!(head("mov", " a, m"), "`mov a, m`: opcode 7eh, 1 byte, 7 cycles");
+        assert_eq!(head("MVI", " A, COUNT"), "`MVI A, COUNT`: opcode 3eh, 2 bytes, 7 cycles");
+        assert_eq!(head("nop", ""), "`nop`: opcode 00h, 1 byte, 4 cycles");
+        assert_eq!(head("ret", ""), "`ret`: opcode 0c9h, 1 byte, 10 cycles");
+        assert_eq!(head("cnz", " x"), "`cnz x`: opcode 0c4h, 3 bytes, 17 cycles, when taken");
+        assert_eq!(head("mov", ""), "`mov r, r`: 1 byte, 5 or 7 cycles");
+        assert_eq!(head("push", " q"), "`push rp`: 1 byte, 11 cycles");
         assert_eq!(instruction("frob", ""), None);
+        assert_eq!(
+            instruction("inr", " m").unwrap(),
+            "`inr m`: opcode 34h, 1 byte, 10 cycles\n\nAdds 1 to the register. M is the byte at HL.\n\nChanges the byte at HL. Flags: S, Z, AC and P from the result; CY unchanged."
+        );
     }
 }

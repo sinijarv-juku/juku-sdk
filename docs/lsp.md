@@ -86,7 +86,11 @@ is answered.
   an instruction, its opcode, size and cycles, from its operands (`mov
   a, m`: opcode 7eh, 1 byte, 7 cycles), or of each form of it
   (`mov r, r`: 5 or 7 cycles); a conditional call's or return's are when
-  taken, as the listing shows them.
+  taken, as the listing shows them. Below them, what the instruction
+  does, the registers and memory it changes (those its operands name,
+  where they are written), and its effect on the flags S, Z, AC, P and
+  CY, as Intel's 8080 manual gives them; ANA and ANI set AC from bit 3 of
+  their operands, as the 8080 does.
 - **Hover on memory**: what the program takes and has left.
   - Over a label, also its bytes: from its line down to the next label in
     the same section and segment, which it names (`music` label at 3960h,

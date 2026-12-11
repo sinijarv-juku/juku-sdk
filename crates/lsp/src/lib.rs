@@ -17,6 +17,7 @@
 mod access;
 mod calls;
 mod edit;
+mod mnemonics;
 mod names;
 mod navigate;
 mod project;

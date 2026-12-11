@@ -424,7 +424,10 @@ fn hovers() {
     assert_eq!(hover(5, 16).unwrap(), "`COUNT` = 3h (3)\n\n```juku-asm\nCOUNT   equ 3                   ; how many\n```");
     assert_eq!(hover(5, 2).unwrap(), "`stars` label at 0001h, 2 bytes to `.loop`, in code, 7 cycles\n\n```juku-asm\nstars:  mvi b, COUNT\n```\n\nPrints COUNT stars.\nThen returns.");
     assert!(hover(7, 15).unwrap().starts_with("`rb.tto` = 0ffd9h (65497)\n\n```juku-asm\ntto       equ 0ffd9h"));
-    assert_eq!(hover(5, 9).unwrap(), "`mvi b, COUNT`: opcode 06h, 2 bytes, 7 cycles");
+    assert_eq!(
+        hover(5, 9).unwrap(),
+        "`mvi b, COUNT`: opcode 06h, 2 bytes, 7 cycles\n\nLoads the byte into the register. M is the byte at HL.\n\nChanges B. Flags: unchanged."
+    );
     assert_eq!(hover(13, 11).unwrap(), "`0` = 0 = 0h = 0b");
     assert_eq!(hover(12, 2).unwrap(), "`point` struct of 2 bytes\n\n```juku-asm\npoint   struct\n```");
     assert!(hover(16, 0).unwrap().starts_with("`here` label at "));
@@ -455,7 +458,7 @@ start:  mvi b, 1
         result["contents"]["value"].as_str().map(str::to_string)
     };
     assert_eq!(hover(6, 9), None, "the directive seg");
-    assert_eq!(hover(7, 9).unwrap(), "`mov a, b`: opcode 78h, 1 byte, 5 cycles");
+    assert!(hover(7, 9).unwrap().starts_with("`mov a, b`: opcode 78h, 1 byte, 5 cycles\n\nCopies"));
     assert_eq!(hover(7, 15), None, "the register b");
     assert_eq!(hover(8, 12), None, "the function size");
     assert!(hover(3, 13).unwrap().starts_with("`start.seg` label at 0102h"), "the label .seg");
@@ -600,7 +603,7 @@ fn memory_hovers() {
     assert_eq!(head(hover(12, 9)), "`bss`: the program's, 0110h-0114h, 4 bytes");
     assert_eq!(head(hover(13, 9)), "`ds`: 4 bytes at 0110h, in bss");
     assert_eq!(head(hover(11, 9)), "`dw`: 2 bytes at 010dh, in code");
-    assert_eq!(head(hover(5, 9)), "`jnz .loop`: opcode 0c2h, 3 bytes, 10 cycles", "an instruction's own");
+    assert!(hover(5, 9).starts_with("`jnz .loop`: opcode 0c2h, 3 bytes, 10 cycles\n\nJumps to the address if Z is clear"), "an instruction's own");
     assert!(head(hover(10, 9)).starts_with("`two` macro"));
     let use_hover = hover(10, 9);
     assert!(use_hover.contains("\n\nThis use: 2 bytes at 010bh, in code\n\n"), "a macro's use: {use_hover}");
