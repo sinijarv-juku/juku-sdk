@@ -235,6 +235,9 @@ impl<'a> Query<'a> {
                         let list = if list.is_empty() { list } else { format!("\n\n{list}") };
                         text = format!("{first}, {more}{list}\n\n{rest}").trim_end().to_string();
                     }
+                    if let Some(access) = self.access_text(d) {
+                        text += &format!("\n\n{access}");
+                    }
                     if head && d.kind == NameKind::Macro && let Some(here) = self.line_text(&at.path, at.first, at.word()) {
                         text += &format!("\n\nThis use: {}", here.split_once(": ").map_or("", |(_, h)| h));
                     }

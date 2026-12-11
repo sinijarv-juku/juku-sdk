@@ -20,7 +20,7 @@ use crate::names::{Def, Names, refers};
 use crate::navigate::Query;
 use crate::text::{self, Word};
 
-const CALLS: [&str; 9] = ["call", "cnz", "cz", "cnc", "cc", "cpo", "cpe", "cp", "cm"];
+pub(crate) const CALLS: [&str; 9] = ["call", "cnz", "cz", "cnc", "cc", "cpo", "cpe", "cp", "cm"];
 pub(crate) const JUMPS: [&str; 9] = ["jmp", "jnz", "jz", "jnc", "jc", "jpo", "jpe", "jp", "jm"];
 
 /// One call: on line `line` of `path`, by `caller`, to `target`, at the
@@ -36,7 +36,7 @@ struct Call<'a> {
 
 /// A file's routines and macros, by their lines.
 #[derive(Default)]
-struct Outline<'a> {
+pub(crate) struct Outline<'a> {
     /// The routines' labels, in the order of their lines.
     routines: Vec<&'a Def>,
     /// Each macro's lines, from its `macro` to its `endm`.
@@ -45,7 +45,7 @@ struct Outline<'a> {
 
 impl<'a> Outline<'a> {
     /// What line `line` is in: a macro, or else a routine.
-    fn owner(&self, line: usize) -> Option<&'a Def> {
+    pub(crate) fn owner(&self, line: usize) -> Option<&'a Def> {
         if let Some(&(_, _, m)) = self.macros.iter().find(|&&(s, e, _)| s <= line && line <= e) {
             return Some(m);
         }
@@ -161,7 +161,7 @@ impl<'a> Query<'a> {
     }
 
     /// The routines and macros of file `path`, as `names` defines them.
-    fn outline(&mut self, path: &'a Path, names: &'a Names) -> Outline<'a> {
+    pub(crate) fn outline(&mut self, path: &'a Path, names: &'a Names) -> Outline<'a> {
         let mut outline = Outline::default();
         let mut defs: Vec<&Def> = names.defs.iter().filter(|d| d.path == path).collect();
         text::sort_by_key(&mut defs, |d| d.line);

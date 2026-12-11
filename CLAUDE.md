@@ -58,7 +58,8 @@ is based on, or that it should.
   a name by the uses the index has on its line; `calls.rs` the call
   hierarchy, from those uses and the lines' mnemonics; `sizes.rs` what
   hover says about memory (labels' bytes, segments, sections, asserts),
-  from what the index has placed; `edit.rs`
+  from what the index has placed; `access.rs` who reads and writes a
+  variable, for its hover; `edit.rs`
   completion, operands, rename, folding and inlay hints.
 - `crates/json` is `juku-json`, a library: JSON values, their parser and
   writer, and the `Content-Length` framing DAP and LSP share

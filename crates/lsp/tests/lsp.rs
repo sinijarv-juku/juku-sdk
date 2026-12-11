@@ -591,6 +591,51 @@ fn memory_hovers() {
     assert_eq!(result["range"]["start"]["character"].as_i64(), Some(11));
 }
 
+const ACCESS_MAIN: &str = "        org 100h
+bump2   macro x
+        lda x
+        endm
+start:  lda var
+        sta var
+        lxi h, var
+        mvi a, COUNT
+        ret
+bump:   lhld word
+        shld word
+        bump2 var
+        lda alias
+        ret
+COUNT   equ 3
+alias   equ var+1
+        bss
+var:    ds 1
+word:   ds 2
+";
+
+/// Who reads and writes a variable, in its hover: by kind of use, each
+/// routine with its lines; nothing for code or a constant.
+#[test]
+fn access_hovers() {
+    let dir = workspace("access_hovers", &[("main.asm", ACCESS_MAIN)]);
+    let (mut server, _) = start(&dir, "{}", "null");
+    assert!(server.assemble().is_empty(), "no errors");
+    let main = uri(&dir, "main.asm");
+    let mut hover = |line, character| {
+        let (result, _) = ask(&mut server, "textDocument/hover", &at(&main, line, character, ""));
+        let value = result["contents"]["value"].as_str().unwrap_or_default().to_string();
+        value.split_once("```\n\n").map_or(String::new(), |(_, below)| below.to_string())
+    };
+    assert_eq!(
+        hover(17, 1),
+        "- Written by: `start` (main.asm:6)\n- Read by: `start` (main.asm:5)\n- Address taken by: `start` (main.asm:7)\n\
+         - Passed to macros by: `bump` (main.asm:12)\n- Named in the `equ` of: `alias` (main.asm:16)"
+    );
+    assert_eq!(hover(18, 1), "- Written by: `bump` (main.asm:11)\n- Read by: `bump` (main.asm:10)");
+    assert_eq!(hover(15, 1), "- Read by: `bump` (main.asm:13)", "an equ that is loaded");
+    assert_eq!(hover(14, 1), "", "a constant");
+    assert_eq!(hover(4, 1), "", "code");
+}
+
 #[test]
 fn symbols() {
     let (dir, mut server) = names_workspace("symbols");

@@ -22,7 +22,7 @@ pub(crate) const SECTIONS: [&str; 4] = ["code", "const", "data", "bss"];
 impl<'a> Query<'a> {
     /// The programs that have line `line` of `path`, the main files in
     /// order.
-    fn programs_with(&self, path: &Path) -> Vec<&'a Names> {
+    pub(crate) fn programs_with(&self, path: &Path) -> Vec<&'a Names> {
         let mut mains: Vec<(&PathBuf, &Names)> = self.project.names.iter().collect();
         crate::text::sort_by(&mut mains, |a, b| a.0.cmp(b.0));
         mains.into_iter().filter(|(_, n)| n.placed.iter().any(|p| p.path == path) || n.defs.iter().any(|d| d.path == path)).map(|(_, n)| n).collect()

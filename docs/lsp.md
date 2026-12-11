@@ -108,6 +108,18 @@ changed is assembled again before a question about it is answered.
   - Over a line's directive (`db`, `ds`), or over a macro's name where it
     is used, what the line places: how many bytes, where, and in which
     section. Over `$`, the line's address.
+- **Hover on a variable**: over a label outside code, or an `equ` that
+  is loaded or stored, who uses it, by kind of use. Each routine or macro
+  that does (as the call hierarchy finds them) is listed with its lines,
+  at most 8 for each kind.
+  - Written by: `sta` and `shld`. Read by: `lda` and `lhld`.
+  - Address taken by: any other instruction or directive, as `lxi h,
+    oil` or `dw table`. A load or store through HL after it is not
+    told apart from the rest.
+  - Passed to macros by: a macro's use with the name in its arguments.
+  - Named in the `equ` of: the names an `equ` or `set` makes from it,
+    such as `hx equ objs+obj.x`. Their own uses are on their own hovers.
+  - A call or a jump to it is the call hierarchy's, not listed here.
 - **The outline** of a file lists the names it defines, each label's local
   labels and each struct's fields under it; a file included under a
   namespace shows its names as it writes them. **The workspace's symbols**
