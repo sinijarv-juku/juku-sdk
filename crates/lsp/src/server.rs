@@ -61,6 +61,21 @@ impl Server {
         self.state == State::Running && self.project.waiting()
     }
 
+    /// The client does not report files changed on disk, so the server
+    /// looks for them itself: before each request, and when the caller
+    /// calls [`Server::look`].
+    pub fn looks(&self) -> bool {
+        self.state == State::Running && self.project.looks
+    }
+
+    /// Finds the files changed on disk, if the client does not report
+    /// them. They are assembled as typed changes are.
+    pub fn look(&mut self) {
+        if self.looks() {
+            self.project.look();
+        }
+    }
+
     /// Handles a message from the client. Returns the messages to send.
     pub fn handle(&mut self, message: &Value) -> Vec<Value> {
         let Some(method) = message["method"].as_str() else {
@@ -73,7 +88,11 @@ impl Server {
             self.notification(method, params);
             return Vec::new();
         }
-        // A question about names is answered from what has been typed.
+        // A question about names is answered from what has been typed, and
+        // what is on the disk.
+        if method.starts_with("textDocument/") || method.starts_with("workspace/") {
+            self.look();
+        }
         let mut out = Vec::new();
         if self.state == State::Running && (method.starts_with("textDocument/") || method.starts_with("workspace/")) && self.waiting() {
             out = self.assemble();
@@ -178,6 +197,7 @@ impl Server {
         }
         self.project.folders = folders;
         self.configure(&params["initializationOptions"]);
+        self.project.looks = !can_watch(params);
         self.project.scan();
         self.state = State::Running;
         let encoding = if self.utf8 { "utf-8" } else { "utf-16" };
@@ -226,8 +246,7 @@ impl Server {
     /// The request that has the client tell the server of changes to source
     /// files on disk, if it can be asked.
     fn watch(&self, params: &Value) -> Option<Value> {
-        let can = params["capabilities"]["workspace"]["didChangeWatchedFiles"]["dynamicRegistration"].as_bool() == Some(true);
-        can.then(|| {
+        can_watch(params).then(|| {
             let watcher = obj([("globPattern", "**/*.{asm,inc}".into())]);
             let registration = obj([
                 ("id", "juku-source-files".into()),
@@ -277,4 +296,10 @@ impl Server {
             ("params", obj([("uri", uri.into()), ("diagnostics", list.into())])),
         ])
     }
+}
+
+/// The client of `initialize`'s `params` can be asked to report changes to
+/// files on disk.
+fn can_watch(params: &Value) -> bool {
+    params["capabilities"]["workspace"]["didChangeWatchedFiles"]["dynamicRegistration"].as_bool() == Some(true)
 }

@@ -50,7 +50,9 @@ is based on, or that it should.
   protocol as a state machine, messages in and out, which its tests drive;
   `project.rs` is the workspace: open documents, which file includes
   which, the main files, and assembling them with `juku_asm::index` and
-  the editor's unsaved text. Its errors are juku-asm's, unchanged.
+  the editor's unsaved text, and, for an editor that does not report
+  files changed on disk, looking for them by their modification times.
+  Its errors are juku-asm's, unchanged.
   `names.rs` keeps each main file's names; `navigate.rs` answers
   definition, references, hover and symbols from them, a word matched to
   a name by the uses the index has on its line; `edit.rs` completion,

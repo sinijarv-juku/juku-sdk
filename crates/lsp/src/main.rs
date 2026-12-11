@@ -20,6 +20,9 @@ and stdout. It shows juku-asm's errors as the source is typed.";
 
 /// How long the client must be quiet before a change is assembled.
 const QUIET: Duration = Duration::from_millis(200);
+/// How often the server looks for files changed on disk, when the client
+/// does not report them.
+const LOOK: Duration = Duration::from_secs(1);
 /// Largest message taken: a document's whole text.
 const MAX_BODY: usize = 64 << 20;
 
@@ -77,6 +80,15 @@ fn main() -> ExitCode {
             match rx.recv_timeout(QUIET) {
                 Ok(message) => server.handle(&message),
                 Err(RecvTimeoutError::Timeout) => server.assemble(),
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        } else if server.looks() {
+            match rx.recv_timeout(LOOK) {
+                Ok(message) => server.handle(&message),
+                Err(RecvTimeoutError::Timeout) => {
+                    server.look();
+                    Vec::new()
+                }
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         } else {

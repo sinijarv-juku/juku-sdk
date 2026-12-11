@@ -129,7 +129,12 @@ files that include it.
   disk.
 - A file changed on disk, by another program or by saving, is read again
   when the editor reports it: the server asks the editor to report changes
-  to `.asm` and `.inc` files, if it can be asked.
+  to `.asm` and `.inc` files, if it can be asked. If it cannot, the server
+  looks itself, by the files' modification times, before each request and
+  every second while the editor is quiet. It finds files changed, made and
+  deleted in the workspace's folders, and the included files outside them.
+  A file open in the editor is read from the disk only when the disk's copy
+  is newer than the text the editor last gave.
 
 ## Settings
 

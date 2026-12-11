@@ -7,9 +7,13 @@
 //! nothing needs assembling to know; assembling then says exactly which
 //! files each main file takes. A file open in the editor that no main file
 //! includes is assembled as one.
+//!
+//! The editor reports files changed on disk, if it can. If it cannot, the
+//! server looks itself, by the files' modification times ([`Project::look`]).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use juku_asm::{Index, Options};
 
@@ -27,6 +31,8 @@ pub struct Document {
     /// Its URI as the editor gave it, which messages about it use.
     pub uri: String,
     pub text: String,
+    /// When the editor gave this text, or the disk did.
+    since: SystemTime,
 }
 
 /// An error to show: its line, from 0, and what is wrong.
@@ -55,6 +61,10 @@ pub struct Project {
     pub headers: Option<PathBuf>,
     /// The problems last sent for each file, none for no file.
     shown: HashMap<PathBuf, Vec<Problem>>,
+    /// The editor does not report changes on disk: [`Project::look`] finds
+    /// them, by the files' modification times as last seen, here.
+    pub looks: bool,
+    stamps: HashMap<PathBuf, SystemTime>,
 }
 
 impl Project {
@@ -66,6 +76,11 @@ impl Project {
             walk(&folder, 0, &mut files);
         }
         for file in files {
+            if self.looks
+                && let Some(time) = modified(&file)
+            {
+                self.stamps.insert(file.clone(), time);
+            }
             self.read(&file);
         }
         for file in self.open.keys().cloned().collect::<Vec<_>>() {
@@ -81,7 +96,7 @@ impl Project {
 
     /// The editor has opened `path`, or changed its text.
     pub fn set_text(&mut self, path: PathBuf, uri: &str, text: String) {
-        self.open.insert(path.clone(), Document { uri: uri.to_string(), text });
+        self.open.insert(path.clone(), Document { uri: uri.to_string(), text, since: SystemTime::now() });
         self.read(&path);
         self.dirty.insert(path);
     }
@@ -98,6 +113,49 @@ impl Project {
             self.read(path);
         }
         self.dirty.insert(path.to_path_buf());
+    }
+
+    /// Finds the source files changed on disk since it last looked, and
+    /// those made or deleted: the ones in the workspace's folders and the
+    /// ones the programs include. A file open in the editor is read from
+    /// the disk only if the disk's copy is newer than the editor's text.
+    pub fn look(&mut self) {
+        let mut files = Vec::new();
+        for folder in self.folders.clone() {
+            walk(&folder, 0, &mut files);
+        }
+        files.extend(self.stamps.keys().cloned());
+        files.extend(self.includes.keys().cloned());
+        files.extend(self.open.keys().cloned());
+        for index in self.indexes.values() {
+            files.extend(index.includes.iter().filter(|i| !is_header(&i.path)).map(|i| normal(Path::new(&i.path))));
+        }
+        let files: HashSet<PathBuf> = files.into_iter().collect();
+        let mut stamps = HashMap::new();
+        for file in files {
+            let time = modified(&file);
+            if let Some(time) = time {
+                stamps.insert(file.clone(), time);
+            }
+            if self.stamps.get(&file) == time.as_ref() {
+                continue;
+            }
+            match self.open.get_mut(&file) {
+                Some(doc) => {
+                    if let Some(time) = time
+                        && time > doc.since
+                        && let Ok(text) = std::fs::read_to_string(&file)
+                    {
+                        doc.text = text;
+                        doc.since = time;
+                        self.read(&file);
+                        self.dirty.insert(file);
+                    }
+                }
+                None => self.changed(&file),
+            }
+        }
+        self.stamps = stamps;
     }
 
     /// Marks every file changed: after the settings change.
@@ -265,6 +323,11 @@ fn unprefixed(message: &str, main: &Path) -> String {
 /// `path` names one of the SDK's built-in include files.
 pub fn is_header(path: &str) -> bool {
     path.starts_with(juku_asm::HEADER_PREFIX)
+}
+
+/// When `path` was last changed on disk; none if it is not there.
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 fn has_extension(path: &Path, ext: &str) -> bool {

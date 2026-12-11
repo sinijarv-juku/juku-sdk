@@ -173,6 +173,85 @@ fn errors_as_typed() {
     assert_eq!(diagnostics(&server.assemble()), [("lib.asm".to_string(), vec![])]);
 }
 
+/// Writes `text` to `path` as changed `later` seconds from now, so that
+/// it is newer than anything before it whatever the file system's clock.
+fn write_later(path: &Path, text: &str, later: u64) {
+    std::fs::write(path, text).unwrap();
+    let time = std::time::SystemTime::now() + std::time::Duration::from_secs(later);
+    std::fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+}
+
+/// The names `workspace/symbol` finds for `query`.
+fn found(server: &mut Server, query: &str) -> (Vec<String>, Vec<Value>) {
+    let (result, out) = ask(server, "workspace/symbol", &format!(r#"{{"query":{}}}"#, quoted(query)));
+    (result.as_array().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect(), out)
+}
+
+#[test]
+fn disk_changes_found() {
+    // A client that does not report changes on disk: the server looks
+    // before each request.
+    let dir = workspace(
+        "disk_changes",
+        &[("main.asm", "        org 100h\n        include 'lib.asm'\nmain:   call helper\n        ret\n"), ("lib.asm", "helper: ret\n")],
+    );
+    let (mut server, out) = start(&dir, "{}", "null");
+    assert_eq!(out.len(), 1, "no watcher asked for");
+    assert!(server.looks());
+    assert!(server.assemble().is_empty());
+
+    // A file the editor has not opened, changed.
+    write_later(&dir.join("lib.asm"), "helper: ret\nhelper2: foo\n", 2);
+    let (_, out) = found(&mut server, "helper2");
+    assert_eq!(diagnostics(&out), [("lib.asm".to_string(), vec![problem(1, 0, 12, "unknown mnemonic FOO")])]);
+    write_later(&dir.join("lib.asm"), "helper: ret\nhelper2: ret\n", 4);
+    let (names, out) = found(&mut server, "helper2");
+    assert_eq!(names, ["helper2"]);
+    assert_eq!(diagnostics(&out), [("lib.asm".to_string(), vec![])]);
+
+    // A file made, and deleted: a main file of its own.
+    write_later(&dir.join("other.asm"), "        org 100h\nother:  call nowhere\n", 4);
+    let (_, out) = found(&mut server, "other");
+    assert_eq!(diagnostics(&out), [("other.asm".to_string(), vec![problem(1, 0, 20, "undefined symbol nowhere")])]);
+    std::fs::remove_file(dir.join("other.asm")).unwrap();
+    let (names, out) = found(&mut server, "other");
+    assert!(names.is_empty());
+    assert_eq!(diagnostics(&out), [("other.asm".to_string(), vec![])]);
+
+    // An open file: the editor's text, until the disk's copy is newer.
+    let lib = uri(&dir, "lib.asm");
+    open(&mut server, &lib, "helper: ret\ntyped: ret\n");
+    assert_eq!(found(&mut server, "typed").0, ["typed"]);
+    write_later(&dir.join("lib.asm"), "helper: ret\nsaved: ret\n", 6);
+    assert_eq!(found(&mut server, "saved").0, ["saved"]);
+    assert!(found(&mut server, "typed").0.is_empty());
+    change(&mut server, &lib, "helper: ret\ntyped2: ret\n");
+    assert_eq!(found(&mut server, "typed2").0, ["typed2"]);
+
+    // Between requests, as juku-lsp does every second when the client is
+    // quiet.
+    write_later(&dir.join("main.asm"), "        org 100h\n        include 'lib.asm'\nmain:   call helpr\n", 8);
+    assert!(!server.waiting());
+    server.look();
+    assert!(server.waiting());
+    assert_eq!(diagnostics(&server.assemble()), [("main.asm".to_string(), vec![problem(2, 0, 18, "undefined symbol helpr")])]);
+}
+
+#[test]
+fn disk_changes_reported() {
+    // A client that reports changes on disk: the server waits for it.
+    let dir = workspace("disk_reported", &[("main.asm", "        org 100h\nmain:   ret\n")]);
+    let (mut server, _) = start(&dir, r#"{"workspace":{"didChangeWatchedFiles":{"dynamicRegistration":true}}}"#, "null");
+    assert!(!server.looks());
+    assert!(server.assemble().is_empty());
+    write_later(&dir.join("main.asm"), "        org 100h\nmain:   ret\nlater:  ret\n", 2);
+    let (names, out) = found(&mut server, "later");
+    assert!(names.is_empty() && out.is_empty(), "not reported yet");
+    let main = uri(&dir, "main.asm");
+    notify(&mut server, "workspace/didChangeWatchedFiles", &format!(r#"{{"changes":[{{"uri":{},"type":2}}]}}"#, quoted(&main)));
+    assert_eq!(found(&mut server, "later").0, ["later"]);
+}
+
 /// Where errors are shown that are not on a line of their own file.
 #[test]
 fn error_places() {
