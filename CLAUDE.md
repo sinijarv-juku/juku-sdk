@@ -73,8 +73,9 @@ is based on, or that it should.
   syntax: keep it in step with the assembler) and the debug type `juku`,
   which connects to juku-emu's debug server; the launch settings in
   `package.json` are what that server takes (juku-emu's spec §12). It
-  also starts `juku-lsp` (`lsp.js`, a client written by hand on `rpc.js`,
-  JSON-RPC with no vscode in it); its settings are the server's
+  also starts `juku-lsp`, one for each workspace folder with the folder's
+  settings (`lsp.js`, a client written by hand on `rpc.js`, JSON-RPC with
+  no vscode in it); its settings are the server's
   (docs/lsp.md, Settings), so change them together. Juku: Build
   (`build.js`) runs `juku-asm` on the main files the server's
   `juku/mainFiles` names; `tools.js` finds the SDK's commands.

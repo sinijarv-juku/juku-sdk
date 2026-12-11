@@ -1,9 +1,10 @@
 // The language server's client: starts juku-lsp, the SDK's language server
-// (docs/lsp.md), speaks LSP to it on its stdin and stdout, and gives VS
-// Code what it answers: errors, going to names, hovers, outlines,
-// completion, operands, renaming, folding, addresses and cycles. Written by
-// hand, as the debug adapter's side is, so that the extension needs no npm
-// (package.py); VS Code's own types do the rest.
+// (docs/lsp.md), one for each workspace folder, speaks LSP to them on their
+// stdin and stdout, and gives VS Code what they answer: errors, going to
+// names, hovers, outlines, completion, operands, renaming, folding,
+// addresses and cycles. Written by hand, as the debug adapter's side is, so
+// that the extension needs no npm (package.py); VS Code's own types do the
+// rest.
 'use strict';
 
 const vscode = require('vscode');
@@ -21,9 +22,10 @@ const RESTART_WINDOW_MS = 3 * 60 * 1000;
 // the server assembles once the typing has paused for 200 ms.
 const HINTS_DELAY_MS = 400;
 
-// The settings the server takes (docs/lsp.md, Settings).
-function settings() {
-    const c = vscode.workspace.getConfiguration('juku');
+// The settings a server takes (docs/lsp.md, Settings): its folder's, which
+// in a window with several folders can be the folder's own.
+function settings(folder) {
+    const c = vscode.workspace.getConfiguration('juku', folder ? folder.uri : undefined);
     return { mainFiles: c.get('mainFiles', []), includePaths: c.get('includePaths', []), inlayHints: c.get('inlayHints', false) };
 }
 
@@ -48,16 +50,29 @@ function callItem(s) {
     return item;
 }
 
-class Client {
-    constructor() {
-        this.output = vscode.window.createOutputChannel('Juku Language Server');
+function mine(doc) {
+    return doc.languageId === 'juku-asm' && doc.uri.scheme === 'file';
+}
+
+// The key of a workspace folder's server; '' for the files in none.
+const key = (folder) => (folder ? folder.uri.toString() : '');
+
+// One juku-lsp: for a workspace folder, with that folder's settings, or,
+// with `folder` null, for the files in no folder.
+class Server {
+    constructor(client, folder) {
+        this.client = client;
+        this.folder = folder;
         this.diagnostics = vscode.languages.createDiagnosticCollection('juku-asm');
-        this.hintsChanged = new vscode.EventEmitter();
         this.rpc = null;
         this.child = null;
+        this.ready = false;
+        this.stopping = false;
         this.stops = [];
-        this.warned = false;
-        this.hintsTimer = null;
+    }
+
+    get name() {
+        return this.folder ? `juku-lsp (${this.folder.name})` : 'juku-lsp';
     }
 
     // The server, once it has answered `initialize`.
@@ -65,23 +80,16 @@ class Client {
         return this.rpc !== null && this.ready;
     }
 
+    // Whether `uri` is this server's: in its folder, or in none.
+    owns(uri) {
+        return key(vscode.workspace.getWorkspaceFolder(uri)) === key(this.folder);
+    }
+
     async start() {
-        if (!vscode.workspace.getConfiguration('juku').get('lsp.enabled', true)) {
-            return;
-        }
-        const exe = findProgram('lsp.path', 'juku-lsp');
-        if (!exe) {
-            if (!this.warned) {
-                this.warned = true;
-                vscode.window.showWarningMessage(
-                    "juku-lsp, the SDK's language server, is not on the PATH: install the SDK's commands (build.sh install), " +
-                        'or name it in the juku.lsp.path setting. Without it, .asm files have colors but no errors or names.',
-                );
-            }
-            return;
-        }
+        const { output } = this.client;
         this.ready = false;
         this.stopping = false;
+        const exe = this.client.exe;
         const child = spawn(exe, ['--stdio'], { stdio: ['pipe', 'pipe', 'pipe'] });
         this.child = child;
         const rpc = new Rpc((bytes) => child.stdin.write(bytes), {
@@ -90,10 +98,10 @@ class Client {
         });
         this.rpc = rpc;
         child.stdout.on('data', (chunk) => rpc.receive(chunk));
-        child.stderr.on('data', (chunk) => this.output.append(chunk.toString()));
+        child.stderr.on('data', (chunk) => output.append(chunk.toString()));
         child.stdin.on('error', () => {});
         child.on('error', (e) => {
-            this.output.appendLine(`juku-lsp (${exe}) could not be started: ${e.message}`);
+            output.appendLine(`${this.name} (${exe}) could not be started: ${e.message}`);
             rpc.close(e);
         });
         child.on('exit', (code) => {
@@ -106,61 +114,58 @@ class Client {
                 }
             }
         });
-        const folders = (vscode.workspace.workspaceFolders || []).map((f) => ({ uri: f.uri.toString(), name: f.name }));
+        const folders = this.folder ? [{ uri: this.folder.uri.toString(), name: this.folder.name }] : null;
         try {
             await rpc.request('initialize', {
                 processId: process.pid,
                 clientInfo: { name: 'Juku for VS Code' },
-                rootUri: folders.length ? folders[0].uri : null,
-                workspaceFolders: folders.length ? folders : null,
-                initializationOptions: settings(),
+                rootUri: folders ? folders[0].uri : null,
+                workspaceFolders: folders,
+                initializationOptions: settings(this.folder),
                 capabilities: {
                     general: { positionEncodings: ['utf-16'] },
                     textDocument: { documentSymbol: { hierarchicalDocumentSymbolSupport: true } },
                 },
             });
         } catch (e) {
-            this.output.appendLine(`juku-lsp did not start: ${e.message}`);
+            output.appendLine(`${this.name} did not start: ${e.message}`);
             return;
         }
         rpc.notify('initialized', {});
         this.ready = true;
         for (const doc of vscode.workspace.textDocuments) {
-            this.opened(doc);
+            if (mine(doc) && this.owns(doc.uri)) {
+                this.opened(doc);
+            }
         }
     }
 
     async stop() {
         const { rpc, child } = this;
+        this.stopping = true;
+        this.rpc = null;
+        this.diagnostics.dispose();
         if (!rpc || !child) {
             return;
         }
-        this.stopping = true;
         const timeout = new Promise((resolve) => setTimeout(resolve, STOP_TIMEOUT_MS));
         await Promise.race([rpc.request('shutdown', null).catch(() => {}), timeout]);
         rpc.notify('exit', null);
         setTimeout(() => child.kill(), STOP_TIMEOUT_MS);
-        this.rpc = null;
-        this.diagnostics.clear();
-    }
-
-    async restart() {
-        await this.stop();
-        await this.start();
-        this.hintsChanged.fire();
     }
 
     // The server stopped by itself: started again, unless it keeps doing so.
     stopped(code) {
         const now = Date.now();
         this.stops = this.stops.filter((t) => now - t < RESTART_WINDOW_MS).concat([now]);
-        this.output.appendLine(`juku-lsp stopped (exit code ${code}).`);
+        this.client.output.appendLine(`${this.name} stopped (exit code ${code}).`);
         if (this.stops.length <= MAX_RESTARTS) {
             this.start();
         } else {
-            vscode.window.showErrorMessage('The Juku language server keeps stopping, and is not started again.', 'Show Output').then((choice) => {
+            const where = this.folder ? ` for ${this.folder.name}` : '';
+            vscode.window.showErrorMessage(`The Juku language server${where} keeps stopping, and is not started again.`, 'Show Output').then((choice) => {
                 if (choice) {
-                    this.output.show();
+                    this.client.output.show();
                 }
             });
         }
@@ -175,11 +180,11 @@ class Client {
             });
             this.diagnostics.set(vscode.Uri.parse(params.uri), list);
         } else if (method === 'window/logMessage' || method === 'window/showMessage') {
-            this.output.appendLine(params.message);
+            this.client.output.appendLine(params.message);
         }
     }
 
-    // A request about `doc`, or nothing if the server is not running.
+    // A request, or nothing if the server is not running.
     async ask(method, params) {
         if (!this.running) {
             return null;
@@ -187,12 +192,8 @@ class Client {
         return this.rpc.request(method, params);
     }
 
-    static mine(doc) {
-        return doc.languageId === 'juku-asm' && doc.uri.scheme === 'file';
-    }
-
     opened(doc) {
-        if (this.running && Client.mine(doc)) {
+        if (this.running) {
             this.rpc.notify('textDocument/didOpen', {
                 textDocument: { uri: doc.uri.toString(), languageId: 'juku-asm', version: doc.version, text: doc.getText() },
             });
@@ -200,18 +201,16 @@ class Client {
     }
 
     changed(doc) {
-        if (this.running && Client.mine(doc)) {
+        if (this.running) {
             this.rpc.notify('textDocument/didChange', {
                 textDocument: { uri: doc.uri.toString(), version: doc.version },
                 contentChanges: [{ text: doc.getText() }],
             });
-            clearTimeout(this.hintsTimer);
-            this.hintsTimer = setTimeout(() => this.hintsChanged.fire(), HINTS_DELAY_MS);
         }
     }
 
     closed(doc) {
-        if (this.running && Client.mine(doc)) {
+        if (this.running) {
             this.rpc.notify('textDocument/didClose', { textDocument: { uri: doc.uri.toString() } });
         }
     }
@@ -225,9 +224,139 @@ class Client {
 
     configured() {
         if (this.running) {
-            this.rpc.notify('workspace/didChangeConfiguration', { settings: { juku: settings() } });
-            this.hintsChanged.fire();
+            this.rpc.notify('workspace/didChangeConfiguration', { settings: { juku: settings(this.folder) } });
         }
+    }
+}
+
+// The servers: one for each workspace folder, started with the extension,
+// so that each folder has its own settings and its relative paths are from
+// it; and one for the files in no folder, started when one is opened. A
+// document and a request about it go to the server of its folder.
+class Client {
+    constructor() {
+        this.output = vscode.window.createOutputChannel('Juku Language Server');
+        this.hintsChanged = new vscode.EventEmitter();
+        this.servers = new Map();
+        this.exe = null;
+        this.warned = false;
+        this.hintsTimer = null;
+    }
+
+    start() {
+        if (!vscode.workspace.getConfiguration('juku').get('lsp.enabled', true)) {
+            return;
+        }
+        this.exe = findProgram('lsp.path', 'juku-lsp');
+        if (!this.exe) {
+            if (!this.warned) {
+                this.warned = true;
+                vscode.window.showWarningMessage(
+                    "juku-lsp, the SDK's language server, is not on the PATH: install the SDK's commands (build.sh install), " +
+                        'or name it in the juku.lsp.path setting. Without it, .asm files have colors but no errors or names.',
+                );
+            }
+            return;
+        }
+        for (const folder of vscode.workspace.workspaceFolders || []) {
+            this.add(folder);
+        }
+        for (const doc of vscode.workspace.textDocuments) {
+            this.opened(doc);
+        }
+    }
+
+    add(folder) {
+        const server = new Server(this, folder);
+        this.servers.set(key(folder), server);
+        server.start();
+        return server;
+    }
+
+    async stop() {
+        const servers = [...this.servers.values()];
+        this.servers.clear();
+        this.exe = null;
+        await Promise.all(servers.map((s) => s.stop()));
+    }
+
+    async restart() {
+        await this.stop();
+        this.start();
+        this.hintsChanged.fire();
+    }
+
+    // The server of `uri`'s folder; for a file in none, that server, started
+    // the first time.
+    serverOf(uri) {
+        const folder = vscode.workspace.getWorkspaceFolder(uri);
+        const server = this.servers.get(key(folder));
+        if (server || folder || !this.exe) {
+            return server || null;
+        }
+        return this.add(null);
+    }
+
+    // A request about a document, or a call hierarchy item, sent to its
+    // server; nothing if that is not running.
+    async ask(method, params) {
+        const uri = params.textDocument ? params.textDocument.uri : params.item && params.item.uri;
+        const server = uri && this.serverOf(vscode.Uri.parse(uri));
+        return server ? server.ask(method, params) : null;
+    }
+
+    // A request about the workspace: every server's answers in one list.
+    async askAll(method, params) {
+        const answers = await Promise.all([...this.servers.values()].map((s) => s.ask(method, params).catch(() => null)));
+        return answers.flatMap((a) => a || []);
+    }
+
+    opened(doc) {
+        if (mine(doc)) {
+            const server = this.serverOf(doc.uri);
+            if (server) {
+                server.opened(doc);
+            }
+        }
+    }
+
+    changed(doc) {
+        if (mine(doc)) {
+            const server = this.serverOf(doc.uri);
+            if (server) {
+                server.changed(doc);
+            }
+            clearTimeout(this.hintsTimer);
+            this.hintsTimer = setTimeout(() => this.hintsChanged.fire(), HINTS_DELAY_MS);
+        }
+    }
+
+    closed(doc) {
+        const server = mine(doc) && this.servers.get(key(vscode.workspace.getWorkspaceFolder(doc.uri)));
+        if (server) {
+            server.closed(doc);
+        }
+    }
+
+    // A source file changed on disk, told to its folder's server only: a
+    // server takes a file it is told of as its own. The others look for
+    // changes to the files they include themselves (docs/lsp.md, Main files).
+    onDisk(uri, type) {
+        const server = this.servers.get(key(vscode.workspace.getWorkspaceFolder(uri)));
+        if (server) {
+            server.onDisk(uri, type);
+        }
+    }
+
+    // The settings changed: each server whose folder's settings did is
+    // given them.
+    configured(event) {
+        for (const server of this.servers.values()) {
+            if (event.affectsConfiguration('juku', server.folder ? server.folder.uri : undefined)) {
+                server.configured();
+            }
+        }
+        this.hintsChanged.fire();
     }
 }
 
@@ -262,7 +391,7 @@ function providers(client) {
         }),
         vscode.languages.registerWorkspaceSymbolProvider({
             async provideWorkspaceSymbols(query) {
-                const result = (await client.ask('workspace/symbol', { query })) || [];
+                const result = (await client.askAll('workspace/symbol', { query })) || [];
                 return result.map((s) => new vscode.SymbolInformation(s.name, symbolKind(s.kind), s.containerName || '', location(s.location)));
             },
         }),
@@ -380,7 +509,7 @@ function activate(context) {
             if (e.affectsConfiguration('juku.lsp')) {
                 client.restart();
             } else if (e.affectsConfiguration('juku')) {
-                client.configured();
+                client.configured(e);
             }
         }),
         vscode.workspace.onDidChangeWorkspaceFolders(() => client.restart()),

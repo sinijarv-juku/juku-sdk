@@ -73,6 +73,21 @@ and the extension says so once.
 | `juku.lsp.enabled` | `false` runs no language server |
 | `juku.lsp.path` | The `juku-lsp` program |
 
+In a window with several workspace folders, the extension starts a server
+for each folder, and the first time a file in none of them is opened, one
+for such files. Each server finds the main files in its own folder and
+takes that folder's settings: `juku.mainFiles`, `juku.includePaths`,
+`juku.inlayHints` and `juku.build.arguments` can be set in a folder's
+`.vscode/settings.json`, with paths from that folder, so projects with
+different include folders can be open together:
+
+```json
+{ "juku.includePaths": ["build", "src/bios"] }
+```
+
+A file in another folder that a program includes is read from the disk:
+its changes count for that program once they are saved.
+
 **Juku: Restart Language Server** in the Command Palette starts it again,
 as does changing a `juku.lsp` setting. A server that stops by itself is
 started again, up to three times in three minutes; what it writes goes to
@@ -104,7 +119,7 @@ Keyboard Shortcuts editor can give Juku: Build another key.
 To build a `.COM` file, name the image with `-o`, in the main file's
 folder: `"juku.build.arguments": ["-g", "-o", "game.com"]` writes
 `game.com` and `game.dbg`. `-o` names the image of every program built,
-so this is for a workspace with one main file.
+so this is for a workspace folder with one main file.
 
 ## Launching a program
 

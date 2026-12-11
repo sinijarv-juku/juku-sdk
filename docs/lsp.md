@@ -205,6 +205,10 @@ The editor gives the settings when it starts the server, as
 { "mainFiles": ["src/game.asm"], "includePaths": ["include"] }
 ```
 
+The settings are the same for all of a server's workspace folders. Where
+each folder has its own, as in a VS Code window with several, the editor
+starts a server for each folder: the SDK's VS Code extension does.
+
 ## Protocol
 
 The server answers `textDocument/definition`, `references`, `hover`,

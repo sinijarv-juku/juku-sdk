@@ -50,6 +50,7 @@
                     "description": "The juku-lsp program. By default the one on the PATH, or in cargo's bin folder, where the SDK's build.sh install puts it."
                 },
                 "juku.mainFiles": {
+                    "scope": "resource",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -58,6 +59,7 @@
                     "description": "The main files the language server assembles, absolute or from the workspace folder. By default each .asm file that no other file includes."
                 },
                 "juku.includePaths": {
+                    "scope": "resource",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -66,6 +68,7 @@
                     "description": "The folders include and incbin look in, as juku-asm's -I: absolute or from the workspace folder."
                 },
                 "juku.inlayHints": {
+                    "scope": "resource",
                     "type": "boolean",
                     "default": false,
                     "description": "Show each line's address, and its instructions' cycles or its bytes, after it."
@@ -76,6 +79,7 @@
                     "description": "The juku-asm program Juku: Build runs. By default the one on the PATH, or in cargo's bin folder, where the SDK's build.sh install puts it."
                 },
                 "juku.build.arguments": {
+                    "scope": "resource",
                     "type": "array",
                     "items": {
                         "type": "string"

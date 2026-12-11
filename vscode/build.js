@@ -48,7 +48,8 @@ async function build(client, output) {
         return;
     }
 
-    const config = vscode.workspace.getConfiguration('juku');
+    // The settings of the file's folder, which can be the folder's own.
+    const config = vscode.workspace.getConfiguration('juku', doc.uri);
     const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
     const base = folder ? folder.uri.fsPath : path.dirname(doc.fileName);
     const include = config.get('includePaths', []).flatMap((p) => ['-I', path.resolve(base, p)]);
