@@ -77,12 +77,23 @@ pub(crate) fn head_word(line: &str) -> Option<(usize, usize)> {
 /// register, no dot, and not `@` alone. A function is one only when called.
 fn is_new_name(name: &str) -> bool {
     let mut chars = name.chars();
-    let lower = name.to_lowercase();
     name != "@"
         && chars.next().is_some_and(|c| c.is_ascii_alphabetic() || "_?@".contains(c))
         && chars.all(|c| c.is_alphanumeric() || "_?@".contains(c))
-        && !OPS.iter().any(|op| op.mnemonic.eq_ignore_ascii_case(name))
-        && ![&DIRECTIVES[..], &REGISTERS[..]].iter().any(|list| list.contains(&lower.as_str()))
+        && !is_reserved(name)
+}
+
+/// `word` is a mnemonic, a directive or a register, in any case.
+fn is_reserved(word: &str) -> bool {
+    let lower = word.to_lowercase();
+    OPS.iter().any(|op| op.mnemonic.eq_ignore_ascii_case(word)) || [&DIRECTIVES[..], &REGISTERS[..]].iter().any(|list| list.contains(&lower.as_str()))
+}
+
+/// The word `word`, with `after` after it on its line, is the assembler's
+/// own and no name: a mnemonic, a directive, a register, or a function
+/// called (`size(buf)`).
+pub(crate) fn is_keyword(word: &str, after: &str) -> bool {
+    is_reserved(word) || FUNCTIONS.contains(&word.to_lowercase().as_str()) && after.trim_start().starts_with('(')
 }
 
 /// LSP's CompletionItemKind for `d`.

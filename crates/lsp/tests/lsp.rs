@@ -431,6 +431,39 @@ fn hovers() {
     assert_eq!(hover(5, 12), None, "a register");
 }
 
+/// A mnemonic, a directive, a register or a function called is no name,
+/// even where a local label of that name is the only name that ends so.
+#[test]
+fn keywords_are_no_names() {
+    let text = "        org 100h
+start:  mvi b, 1
+.seg:   dcr b
+.mov:   jnz .seg
+.b:     ret
+.size:  ret
+        seg over, at 8000h
+        mov a, b
+        db size(over)
+        seg ~
+";
+    let dir = workspace("keywords_are_no_names", &[("main.asm", text)]);
+    let (mut server, _) = start(&dir, "{}", "null");
+    assert!(server.assemble().is_empty(), "no errors");
+    let main = uri(&dir, "main.asm");
+    let mut hover = |line, character| {
+        let (result, _) = ask(&mut server, "textDocument/hover", &at(&main, line, character, ""));
+        result["contents"]["value"].as_str().map(str::to_string)
+    };
+    assert_eq!(hover(6, 9), None, "the directive seg");
+    assert_eq!(hover(7, 9).unwrap(), "`mov a, b`: opcode 78h, 1 byte, 5 cycles");
+    assert_eq!(hover(7, 15), None, "the register b");
+    assert_eq!(hover(8, 12), None, "the function size");
+    assert!(hover(3, 13).unwrap().starts_with("`start.seg` label at 0102h"), "the label .seg");
+    assert!(hover(6, 13).unwrap().starts_with("`over` segment at 8000h"));
+    let (result, _) = ask(&mut server, "textDocument/definition", &at(&main, 6, 9, ""));
+    assert!(result.is_null() || result.as_array().is_empty(), "seg goes nowhere");
+}
+
 const CALLS_MAIN: &str = "        include 'rombios.inc' as rb
         include 'lib.asm' as lib
 beep    macro

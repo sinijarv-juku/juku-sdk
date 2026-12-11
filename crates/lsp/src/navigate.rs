@@ -145,7 +145,12 @@ impl<'a> Query<'a> {
         }
         if found.is_empty() {
             // Not on a line the indexes know, or not as written: a name
-            // defined so, or else the one name that ends so.
+            // defined so, or else the one name that ends so; but `seg` or
+            // `b` is the directive or the register, even with a label
+            // `.seg` or `.b` somewhere.
+            if crate::edit::is_keyword(word, &at.text[at.end..]) {
+                return None;
+            }
             for (main, names) in &self.project.names {
                 found.extend(names.defs.iter().filter(|d| refers(&d.name, word)).map(|d| (d.name.as_str(), main)));
             }

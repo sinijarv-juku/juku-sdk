@@ -53,8 +53,11 @@ assembled again once the editor has sent no change for 200 ms.
 
 A name is matched as the assembler matched it, on its line: `.loop` is the
 local label of the label above it, `rb.tto` and `tto` are the name an
-`include` defines, `..x` in a macro is the caller's. A file the editor has
-changed is assembled again before a question about it is answered.
+`include` defines, `..x` in a macro is the caller's. A mnemonic, a
+directive or a register is not a name, nor is a function where it is
+called (`size(buf)`), even if a label such as `.seg` or `.b` ends so. A
+file the editor has changed is assembled again before a question about it
+is answered.
 
 - **Go to definition** goes to the line that defines the name: a label,
   an `equ` or `set` (each `set` of it), a macro, a struct or union, a
