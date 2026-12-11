@@ -485,7 +485,7 @@ pub(crate) fn operand_shape(mn: &str) -> Option<Vec<&'static str>> {
 }
 
 /// The conditional calls and returns, whose cycle count is when taken.
-const CONDITIONAL: [&str; 16] = ["CNZ", "CZ", "CNC", "CC", "CPO", "CPE", "CP", "CM", "RNZ", "RZ", "RNC", "RC", "RPO", "RPE", "RP", "RM"];
+pub(crate) const CONDITIONAL: [&str; 16] = ["CNZ", "CZ", "CNC", "CC", "CPO", "CPE", "CP", "CM", "RNZ", "RZ", "RNC", "RC", "RPO", "RPE", "RP", "RM"];
 
 /// What mnemonic `word` is, with the operands `operands` written after it:
 /// the opcode, size and cycles of that instruction, or of its forms.

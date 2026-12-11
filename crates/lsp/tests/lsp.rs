@@ -422,7 +422,7 @@ fn hovers() {
         Some(result["contents"]["value"].as_str().unwrap().to_string())
     };
     assert_eq!(hover(5, 16).unwrap(), "`COUNT` = 3h (3)\n\n```juku-asm\nCOUNT   equ 3                   ; how many\n```");
-    assert_eq!(hover(5, 2).unwrap(), "`stars` label at 0001h, 2 bytes to `.loop`, in code\n\n```juku-asm\nstars:  mvi b, COUNT\n```\n\nPrints COUNT stars.\nThen returns.");
+    assert_eq!(hover(5, 2).unwrap(), "`stars` label at 0001h, 2 bytes to `.loop`, in code, 7 cycles\n\n```juku-asm\nstars:  mvi b, COUNT\n```\n\nPrints COUNT stars.\nThen returns.");
     assert!(hover(7, 15).unwrap().starts_with("`rb.tto` = 0ffd9h (65497)\n\n```juku-asm\ntto       equ 0ffd9h"));
     assert_eq!(hover(5, 9).unwrap(), "`mvi b, COUNT`: opcode 06h, 2 bytes, 7 cycles");
     assert_eq!(hover(13, 11).unwrap(), "`0` = 0 = 0h = 0b");
@@ -557,8 +557,10 @@ fn memory_hovers() {
     };
     // Above the definition's line.
     let head = |s: String| s.split("\n\n```").next().unwrap().to_string();
-    assert_eq!(head(hover(1, 1)), "`start` label at 0100h, 4 bytes to `sub`, in code");
-    assert_eq!(head(hover(3, 1)), "`sub` label at 0104h, 2 bytes to `.loop`, in code");
+    assert_eq!(head(hover(1, 1)), "`start` label at 0100h, 4 bytes to `sub`, in code, 27 cycles");
+    assert_eq!(head(hover(3, 1)), "`sub` label at 0104h, 2 bytes to `.loop`, in code, 7 cycles");
+    // Up to the jump back: a pass round the loop.
+    assert_eq!(head(hover(4, 1)), "`sub.loop` label at 0106h, 5 bytes to `table`, in code, 15 cycles a pass");
     assert_eq!(head(hover(10, 1)), "`table` label at 010bh, 4 bytes, in code", "up to the code's end here");
     assert_eq!(head(hover(13, 1)), "`buf` label at 0110h, 4 bytes, in bss");
     assert_eq!(head(hover(14, 13)), "`over` segment at 8000h, 1 byte to 8001h, its bytes at 010fh in the image\n\n- code: 8000h-8001h, 1 byte");
@@ -571,6 +573,14 @@ fn memory_hovers() {
     assert_eq!(head(hover(17, 9)), "`assert`: 276 (114h) <= 512 (200h): holds, 236 to spare");
     assert_eq!(head(hover(18, 9)), "`assert`: 1 > 1: fails, 1 over");
     assert_eq!(head(hover(19, 9)), "`assert`: holds");
+
+    // A conditional call or return: taken or not.
+    let dir = workspace("memory_hovers_conditional", &[("main.asm", "        org 100h\nf:      cz f\n        rnz\n        ret\n")]);
+    let (mut server, _) = start(&dir, "{}", "null");
+    server.assemble();
+    let main = uri(&dir, "main.asm");
+    let (result, _) = ask(&mut server, "textDocument/hover", &at(&main, 1, 0, ""));
+    assert!(result["contents"]["value"].as_str().unwrap().starts_with("`f` label at 0100h, 5 bytes, in code, 26 to 38 cycles\n"));
 
     let dir = workspace("memory_hovers_here", &[("main.asm", "        org 100h\n        nop\nhere:   dw $ + 1\n")]);
     let (mut server, _) = start(&dir, "{}", "null");

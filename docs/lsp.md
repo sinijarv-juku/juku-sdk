@@ -87,7 +87,13 @@ changed is assembled again before a question about it is answered.
 - **Hover on memory**: what the program takes and has left.
   - Over a label, also its bytes: from its line down to the next label in
     the same section and segment, which it names (`music` label at 3960h,
-    736 bytes to `bridge`, in const). An `org` ends them too.
+    736 bytes to `bridge`, in const). An `org` ends them too. In code,
+    their cycles as well. Where one of the lines jumps back to the label,
+    the cycles are those up to that jump: a pass round the loop (`.wait`
+    label at 0694h, 7 bytes, in code, 24 cycles a pass). With a
+    conditional call or return among them, they are a range: from all not
+    taken (11 and 5 cycles) to all taken (17 and 11). A macro's use counts
+    its expansion's cycles, with its conditional calls and returns taken.
   - Over a segment's name, its size and end, where its bytes are in the
     image if they are not where it runs, and each of its sections that has
     anything, with its start, end and size.

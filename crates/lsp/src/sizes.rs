@@ -6,8 +6,15 @@ use std::path::{Path, PathBuf};
 
 use juku_asm::{Layout, NameKind};
 
-use crate::names::{Def, Names};
-use crate::navigate::{At, Query, hex_digits};
+use crate::calls::JUMPS;
+use crate::edit::head_word;
+use crate::names::{Def, Names, refers};
+use crate::navigate::{At, CONDITIONAL, Query, hex_digits};
+use crate::text::{self, Word};
+
+/// How many cycles fewer a conditional call or return takes when it is not
+/// taken: 11 for 17, 5 for 11.
+const NOT_TAKEN: u32 = 6;
 
 /// The sections, as the source writes them, in the order of `section`.
 pub(crate) const SECTIONS: [&str; 4] = ["code", "const", "data", "bss"];
@@ -70,10 +77,10 @@ impl<'a> Query<'a> {
     /// What a hover on `d` adds about memory, to its first line and below
     /// it: a label's bytes, up to the next label below it in its section;
     /// a segment's size and end, and its sections.
-    pub(crate) fn memory_text(&self, d: &Def) -> Option<(String, String)> {
+    pub(crate) fn memory_text(&mut self, d: &Def) -> Option<(String, String)> {
         let names = self.programs_with(&d.path).into_iter().find(|n| n.defs.iter().any(|e| e.name == d.name))?;
         match d.kind {
-            NameKind::Label => label_size(names, d).map(|s| (s, String::new())),
+            NameKind::Label => self.label_size(names, d).map(|s| (s, String::new())),
             NameKind::Segment => {
                 let layout = names.segments.iter().find(|s| s.name == d.name)?;
                 Some(segment_text(layout))
@@ -81,40 +88,88 @@ impl<'a> Query<'a> {
             _ => None,
         }
     }
+
+    /// How many bytes label `d` has, and cycles if they are code: the
+    /// lines from its own, in its segment and section, up to the next label
+    /// there, and that label. When the last of them jumps back to `d`, the
+    /// cycles are a pass round the loop.
+    fn label_size(&mut self, names: &Names, d: &Def) -> Option<String> {
+        let addr = d.value?;
+        let mut lines: Vec<&crate::names::Placed> = names.placed.iter().filter(|p| p.path == d.path && p.line >= d.line).collect();
+        crate::text::sort_by_key(&mut lines, |p| p.line);
+        let first = lines.iter().find(|p| p.address == addr)?;
+        let (segment, section) = (first.segment, first.section);
+        let labels: Vec<&Def> = names.defs.iter().filter(|e| e.path == d.path && e.kind == NameKind::Label && e.line > d.line).collect();
+        let mut end = addr;
+        let mut next = None;
+        // The cycles with each conditional call or return not taken, and
+        // taken.
+        let (mut least, mut most, mut timed) = (0, 0, false);
+        let mut looped = false;
+        for p in lines.iter().filter(|p| p.segment == segment && p.section == section && p.line >= first.line) {
+            if let Some(l) = labels.iter().filter(|l| l.line <= p.line && l.value == Some(end)).min_by_key(|l| l.line) {
+                next = Some(*l);
+                break;
+            }
+            // An ORG ends it too.
+            if p.address != end {
+                break;
+            }
+            end = p.address + p.size;
+            // Up to the first jump back to the label: a pass round the loop.
+            if let Some(c) = p.cycles
+                && !looped
+            {
+                let head = self.head(&p.path, p.line);
+                timed = true;
+                most += c;
+                least += if CONDITIONAL.contains(&head.to_uppercase().as_str()) { c - NOT_TAKEN } else { c };
+                looped = self.jumps_to(&p.path, p.line, &d.name);
+            }
+        }
+        // A local label of its own, or of the same label, as the source
+        // writes it there: `.take`.
+        let scope = |n: &str| n.rsplit_once('.').map(|(p, _)| p.to_string());
+        let to = match next {
+            Some(l) if scope(&l.name).is_some_and(|s| s == d.name || Some(s) == scope(&d.name)) => {
+                format!(" to `.{}`", l.name.rsplit_once('.').map_or("", |(_, n)| n))
+            }
+            Some(l) => format!(" to `{}`", names.shown(&l.name, &d.path)),
+            None => String::new(),
+        };
+        let mut out = format!("{}{to}, in {}", amount(end - addr), SECTIONS[section]);
+        if timed {
+            out += &match (least == most, looped) {
+                (true, false) => format!(", {most} cycles"),
+                (true, true) => format!(", {most} cycles a pass"),
+                (false, false) => format!(", {least} to {most} cycles"),
+                (false, true) => format!(", {least} to {most} cycles a pass"),
+            };
+        }
+        Some(out)
+    }
+
+    /// Line `line` of `path` is a jump to `name`.
+    fn jumps_to(&mut self, path: &Path, line: usize, name: &str) -> bool {
+        let text = self.line(path, line);
+        let code = text::strip_comment(&text);
+        match head_word(code) {
+            Some((hs, he)) if JUMPS.contains(&code[hs..he].to_lowercase().as_str()) => {
+                text::words(code).iter().any(|&(k, s, e)| k == Word::Name && s > he && refers(name, &code[s..e]))
+            }
+            _ => false,
+        }
+    }
+
+    /// The head word of line `line` of `path`: its mnemonic, directive or
+    /// macro.
+    fn head(&mut self, path: &Path, line: usize) -> String {
+        let text = self.line(path, line);
+        let code = text::strip_comment(&text);
+        head_word(code).map_or(String::new(), |(s, e)| code[s..e].to_string())
+    }
 }
 
-/// How many bytes label `d` has: the lines from its own, in its segment
-/// and section, up to the next label there, and that label.
-fn label_size(names: &Names, d: &Def) -> Option<String> {
-    let addr = d.value?;
-    let mut lines: Vec<&crate::names::Placed> = names.placed.iter().filter(|p| p.path == d.path && p.line >= d.line).collect();
-    crate::text::sort_by_key(&mut lines, |p| p.line);
-    let first = lines.iter().find(|p| p.address == addr)?;
-    let (segment, section) = (first.segment, first.section);
-    let labels: Vec<&Def> = names.defs.iter().filter(|e| e.path == d.path && e.kind == NameKind::Label && e.line > d.line).collect();
-    let mut end = addr;
-    let mut next = None;
-    for p in lines.iter().filter(|p| p.segment == segment && p.section == section && p.line >= first.line) {
-        if let Some(l) = labels.iter().filter(|l| l.line <= p.line && l.value == Some(end)).min_by_key(|l| l.line) {
-            next = Some(*l);
-            break;
-        }
-        // An ORG ends it too.
-        if p.address != end {
-            break;
-        }
-        end = p.address + p.size;
-    }
-    // A local label of its own as the source writes it there: `.take`.
-    let to = match next {
-        Some(l) => match l.name.strip_prefix(d.name.as_str()).filter(|r| r.starts_with('.')) {
-            Some(local) => format!(" to `{local}`"),
-            None => format!(" to `{}`", names.shown(&l.name, &d.path)),
-        },
-        None => String::new(),
-    };
-    Some(format!("{}{to}, in {}", amount(end - addr), SECTIONS[section]))
-}
 
 /// A segment's size and end, and where its bytes are in the image if not
 /// where it runs; and each of its sections that has anything.

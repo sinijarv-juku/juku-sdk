@@ -21,7 +21,7 @@ use crate::navigate::Query;
 use crate::text::{self, Word};
 
 const CALLS: [&str; 9] = ["call", "cnz", "cz", "cnc", "cc", "cpo", "cpe", "cp", "cm"];
-const JUMPS: [&str; 9] = ["jmp", "jnz", "jz", "jnc", "jc", "jpo", "jpe", "jp", "jm"];
+pub(crate) const JUMPS: [&str; 9] = ["jmp", "jnz", "jz", "jnc", "jc", "jpo", "jpe", "jp", "jm"];
 
 /// One call: on line `line` of `path`, by `caller`, to `target`, at the
 /// bytes `start..end` of the line.
