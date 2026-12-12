@@ -128,7 +128,7 @@ impl<'a> Query<'a> {
         let mut out = Vec::new();
         for (_, names) in &mains {
             for u in &names.uses {
-                if !seen.insert((&u.path, u.line, &u.name)) {
+                if !seen.insert((&u.name, &u.path, u.line)) {
                     continue;
                 }
                 let Some(&target) = defs.get(u.name.as_str()) else { continue };

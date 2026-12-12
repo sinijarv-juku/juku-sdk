@@ -36,7 +36,7 @@ impl<'a> Query<'a> {
         if d.kind == NameKind::Label && self.in_code(names, d) {
             return None;
         }
-        let mut outlines: HashMap<PathBuf, Outline<'a>> = HashMap::new();
+        let mut outlines: HashMap<&Path, Outline<'a>> = HashMap::new();
         // Each kind's users, in the order found, with their lines.
         let mut kinds: Vec<Vec<(String, PathBuf, Vec<usize>)>> = vec![Vec::new(); KINDS.len()];
         let mut uses: Vec<(&PathBuf, usize)> = names.uses.iter().filter(|u| u.name == d.name).map(|u| (&u.path, u.line)).collect();
@@ -65,7 +65,7 @@ impl<'a> Query<'a> {
             } else {
                 if !outlines.contains_key(path.as_path()) {
                     let outline = self.outline(path, names);
-                    outlines.insert(path.clone(), outline);
+                    outlines.insert(path, outline);
                 }
                 outlines[path.as_path()].owner(line).map(|o| o.name.clone())
             };

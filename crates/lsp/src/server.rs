@@ -106,23 +106,9 @@ impl Server {
                 self.state = State::ShutDown;
                 Ok(Value::Null)
             }
-            (_, "textDocument/definition") => Ok(Query::new(&self.project, self.utf8).definition(params)),
-            (_, "textDocument/references") => Ok(Query::new(&self.project, self.utf8).references(params)),
-            (_, "textDocument/hover") => Ok(Query::new(&self.project, self.utf8).hover(params)),
-            (_, "textDocument/documentSymbol") => Ok(Query::new(&self.project, self.utf8).document_symbols(params, self.nested_symbols)),
-            (_, "workspace/symbol") => Ok(Query::new(&self.project, self.utf8).workspace_symbols(params)),
-            (_, "textDocument/prepareCallHierarchy") => Ok(Query::new(&self.project, self.utf8).prepare_calls(params)),
-            (_, "callHierarchy/incomingCalls") => Ok(Query::new(&self.project, self.utf8).incoming_calls(params)),
-            (_, "callHierarchy/outgoingCalls") => Ok(Query::new(&self.project, self.utf8).outgoing_calls(params)),
             (_, "juku/mainFiles") => Ok(self.main_files(params)),
-            (_, "textDocument/completion") => Ok(Query::new(&self.project, self.utf8).completion(params)),
-            (_, "textDocument/signatureHelp") => Ok(Query::new(&self.project, self.utf8).signature_help(params)),
-            (_, "textDocument/prepareRename") => Query::new(&self.project, self.utf8).prepare_rename(params),
-            (_, "textDocument/rename") => Query::new(&self.project, self.utf8).rename(params),
-            (_, "textDocument/foldingRange") => Ok(Query::new(&self.project, self.utf8).folding_ranges(params)),
-            (_, "textDocument/inlayHint") if self.inlay_hints => Ok(Query::new(&self.project, self.utf8).inlay_hints(params)),
-            (_, "textDocument/inlayHint") => Ok(Vec::<Value>::new().into()),
-            _ => Err((METHOD_NOT_FOUND, format!("no method {method}"))),
+            (_, "textDocument/inlayHint") if !self.inlay_hints => Ok(Vec::<Value>::new().into()),
+            _ => self.query(method, params),
         };
         out.push(match answer {
             Ok(result) => obj([("jsonrpc", "2.0".into()), ("id", id.clone()), ("result", result)]),
@@ -136,6 +122,28 @@ impl Server {
             out.extend(self.watch(params));
         }
         out
+    }
+
+    /// The answer to a question about the source, `method`, from the names.
+    fn query(&self, method: &str, params: &Value) -> Result<Value, (i64, String)> {
+        let mut query = Query::new(&self.project, self.utf8);
+        match method {
+            "textDocument/definition" => Ok(query.definition(params)),
+            "textDocument/references" => Ok(query.references(params)),
+            "textDocument/hover" => Ok(query.hover(params)),
+            "textDocument/documentSymbol" => Ok(query.document_symbols(params, self.nested_symbols)),
+            "workspace/symbol" => Ok(query.workspace_symbols(params)),
+            "textDocument/prepareCallHierarchy" => Ok(query.prepare_calls(params)),
+            "callHierarchy/incomingCalls" => Ok(query.incoming_calls(params)),
+            "callHierarchy/outgoingCalls" => Ok(query.outgoing_calls(params)),
+            "textDocument/completion" => Ok(query.completion(params)),
+            "textDocument/signatureHelp" => Ok(query.signature_help(params)),
+            "textDocument/prepareRename" => query.prepare_rename(params),
+            "textDocument/rename" => query.rename(params),
+            "textDocument/foldingRange" => Ok(query.folding_ranges(params)),
+            "textDocument/inlayHint" => Ok(query.inlay_hints(params)),
+            _ => Err((METHOD_NOT_FOUND, format!("no method {method}"))),
+        }
     }
 
     fn notification(&mut self, method: &str, params: &Value) {

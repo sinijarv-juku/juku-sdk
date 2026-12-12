@@ -55,7 +55,9 @@ impl Value {
         Ok(v)
     }
 
-    /// The member `key` of an object, or null.
+    /// The member `key` of an object, or null. Called, not inlined at each
+    /// use, which a server has many of.
+    #[inline(never)]
     pub fn get(&self, key: &str) -> &Value {
         match self {
             Value::Object(members) => members.iter().find(|(k, _)| k == key).map_or(&NULL, |(_, v)| v),
@@ -182,6 +184,8 @@ impl From<bool> for Value {
 }
 
 impl From<&str> for Value {
+    /// Called, not inlined at each use, as [`Value::get`].
+    #[inline(never)]
     fn from(s: &str) -> Value {
         Value::String(s.to_string())
     }

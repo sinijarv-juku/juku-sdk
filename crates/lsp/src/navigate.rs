@@ -177,7 +177,9 @@ impl<'a> Query<'a> {
         let mut out = Vec::new();
         for main in mains {
             for d in self.project.names[*main].defs.iter().filter(|d| d.name == name) {
-                if seen.insert((&d.path, d.line)) {
+                // Name, path and line, as each set of names here: one
+                // copy of the set's code.
+                if seen.insert((&d.name, &d.path, d.line)) {
                     out.push(d);
                 }
             }
@@ -314,7 +316,7 @@ impl<'a> Query<'a> {
         let mut seen = HashSet::new();
         for names in self.project.names.values() {
             for d in names.defs.iter().filter(|d| d.path == path) {
-                if seen.insert((&d.name, d.line)) {
+                if seen.insert((&d.name, &d.path, d.line)) {
                     defs.push((d, names.shown(&d.name, &path)));
                 }
             }
