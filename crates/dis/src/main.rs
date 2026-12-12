@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use juku_dis::{Names, disassemble, include_line, listing, qualified, source};
+use juku_dis::{Names, built_in, definitions, disassemble, include_line, listing, source};
 
 const USAGE: &str = "\
 Usage: juku-dis [-s] [-i FILE]... [-p] [-b ADDRESS] [-r START-END] IMAGE
@@ -23,10 +23,11 @@ Addresses are hex: 100, 0100h or 0x100.
   -s         write source that juku-asm assembles back to the same bytes,
              with a label for each operand that is the address of an
              instruction; otherwise a listing of addresses and bytes
-  -i FILE    name addresses by the names an include file defines, but
-             those in upper case only, constants: the SDK's rombios.inc
-             and ekdos.inc are built in, their names under rb and dos
-             (rb.tto, dos.bdos), as -s includes them
+  -i FILE    name addresses by the names in FILE: the SDK's rombios.inc
+             or ekdos.inc, built in, all but those in upper case only,
+             constants, under rb and dos (rb.tto, dos.bdos), as -s
+             includes them; or juku-asm's debug information (.dbg) of a
+             program, its labels, which -s defines
   -p, --ports
              name the ports of IN and OUT as the SDK's ports.inc does,
              under io (io.t2_1)";
@@ -58,6 +59,14 @@ fn range(text: &str) -> Result<(Option<u32>, Option<u32>), String> {
         return Err(format!("{text}: the end is not after the start"));
     }
     Ok((start, end))
+}
+
+/// The text of the file `path`, or what went wrong, as the system says it.
+fn read(path: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|e| {
+        let text = e.to_string();
+        format!("{path}: {}", text.find(" (os error ").map_or(text.as_str(), |i| &text[..i]))
+    })
 }
 
 fn run() -> Result<(), String> {
@@ -100,10 +109,7 @@ fn run() -> Result<(), String> {
         [] => return Err(usage("no image".to_string())),
         [a, b, ..] => return Err(usage(format!("one image, not {a} and {b}: -r gives the range"))),
     };
-    let image = std::fs::read(image_path).map_err(|e| {
-        let text = e.to_string();
-        format!("{image_path}: {}", text.find(" (os error ").map_or(text.as_str(), |i| &text[..i]))
-    })?;
+    let image = read(image_path)?;
     if image.is_empty() {
         return Err(format!("{image_path}: empty"));
     }
@@ -117,29 +123,30 @@ fn run() -> Result<(), String> {
     }
 
     let mut names = Names::default();
-    let options = juku_asm::Options::default();
     for file in &includes {
-        // A name in upper case only is a constant, not an address.
-        for (name, value) in juku_asm::names(file, &options).map_err(|e| e.to_string())? {
-            if name.chars().any(|c| c.is_ascii_lowercase()) {
-                names.word(value as u16, &qualified(file, &name));
-            }
+        if !names.include(file) {
+            let text = String::from_utf8(read(file)?).unwrap_or_default();
+            names.debug_info(&text).map_err(|e| format!("{file}: {e}; rombios.inc and ekdos.inc are built in"))?;
         }
     }
     if ports {
-        for (name, value) in juku_asm::names("ports.inc", &options).map_err(|e| e.to_string())? {
-            names.port(value as u8, &qualified("ports.inc", &name));
-        }
+        names.ports();
     }
 
     let lines = disassemble(&image, base, start, end, &names, as_source);
     if as_source {
         let shown = Path::new(image_path).file_name().map_or(image_path.to_string(), |n| n.to_string_lossy().to_string());
         let mut head = format!("; {shown}, disassembled by juku-dis {}\n\n", env!("CARGO_PKG_VERSION"));
-        for file in includes.iter().chain(ports.then(|| "ports.inc".to_string()).iter()) {
+        let included: Vec<&str> = includes.iter().map(String::as_str).chain(ports.then_some("ports.inc")).filter(|f| built_in(f).is_some()).collect();
+        for file in &included {
             head += &include_line(file);
         }
-        if !includes.is_empty() || ports {
+        if !included.is_empty() {
+            head.push('\n');
+        }
+        let defined = definitions(&lines, &names);
+        if !defined.is_empty() {
+            head += &defined;
             head.push('\n');
         }
         print!("{}", source(&lines, &head));

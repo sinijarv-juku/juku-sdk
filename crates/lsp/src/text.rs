@@ -119,51 +119,11 @@ pub fn units(text: &str, utf8: bool) -> usize {
     if utf8 { text.len() } else { text.encode_utf16().count() }
 }
 
-/// Sorts `v`, equal elements in their order. One merge sort of indices,
-/// with the order given as a function, serves every type: std's sort is
-/// built anew, inlined, for each type and order, and its copies were a
-/// quarter of the server's code. The lists here are short.
-pub fn sort_by<T>(v: &mut Vec<T>, order: impl Fn(&T, &T) -> std::cmp::Ordering) {
-    let perm = permutation(v.len(), &|i, j| order(&v[i], &v[j]));
-    let mut slots: Vec<Option<T>> = v.drain(..).map(Some).collect();
-    v.extend(perm.into_iter().filter_map(|i| slots[i].take()));
-}
+/// ASCII letters' case changed, as juku-asm changes it.
+pub use juku_asm::case::Case;
 
-/// Sorts `v` in its order; see [`sort_by`].
-pub fn sort<T: Ord>(v: &mut Vec<T>) {
-    sort_by(v, T::cmp);
-}
-
-/// Sorts `v` by `key`; see [`sort_by`].
-pub fn sort_by_key<T, K: Ord>(v: &mut Vec<T>, key: impl Fn(&T) -> K) {
-    sort_by(v, |a, b| key(a).cmp(&key(b)));
-}
-
-/// The indices 0..n in the order `order` gives them, equal ones as they
-/// were: a merge sort from runs of one up.
-fn permutation(n: usize, order: &dyn Fn(usize, usize) -> std::cmp::Ordering) -> Vec<usize> {
-    let mut a: Vec<usize> = (0..n).collect();
-    let mut b = vec![0; n];
-    let mut width = 1;
-    while width < n {
-        for start in (0..n).step_by(2 * width) {
-            let (mid, end) = ((start + width).min(n), (start + 2 * width).min(n));
-            let (mut i, mut j) = (start, mid);
-            for slot in &mut b[start..end] {
-                if j >= end || (i < mid && order(a[i], a[j]) != std::cmp::Ordering::Greater) {
-                    *slot = a[i];
-                    i += 1;
-                } else {
-                    *slot = a[j];
-                    j += 1;
-                }
-            }
-        }
-        std::mem::swap(&mut a, &mut b);
-        width *= 2;
-    }
-    a
-}
+/// Sorting, as juku-asm sorts: one copy of the code for every type.
+pub use juku_asm::sort::{sort, sort_by, sort_by_key};
 
 #[cfg(test)]
 mod tests {
@@ -178,20 +138,6 @@ mod tests {
         assert_eq!(word_at(line, 14).map(|(_, s, e)| &line[s..e]), Some("rb.tto"));
         assert_eq!(word_at(line, 19).map(|(_, s, e)| &line[s..e]), Some("rb.tto"), "just after it");
         assert_eq!(word_at(line, 22), None, "in the comment");
-    }
-
-    #[test]
-    fn sorting() {
-        let mut v: Vec<(u8, char)> = vec![(3, 'a'), (1, 'b'), (2, 'c'), (1, 'd'), (3, 'e'), (0, 'f'), (2, 'g')];
-        sort_by_key(&mut v, |p| p.0);
-        assert_eq!(v, [(0, 'f'), (1, 'b'), (1, 'd'), (2, 'c'), (2, 'g'), (3, 'a'), (3, 'e')], "equal ones in their order");
-        for n in 0..40 {
-            let mut w: Vec<u32> = (0..n).map(|i| (i * 7919 + 13) % 23).collect();
-            let mut want = w.clone();
-            want.sort();
-            sort(&mut w);
-            assert_eq!(w, want);
-        }
     }
 
     #[test]

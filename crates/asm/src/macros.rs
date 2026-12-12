@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::asm::{Error, Frame, Line, Result, is_name, name_len};
+use crate::case::Case;
 
 /// The registers and the register pairs, as REG() and PAIR() know them.
 const REGS: [&str; 8] = ["a", "b", "c", "d", "e", "h", "l", "m"];
@@ -44,7 +45,7 @@ impl Macro {
                 Some(p) => (p.trim(), true),
                 None => (p, false),
             };
-            if !is_name(p) || p.contains('.') || REGS.contains(&p.to_lowercase().as_str()) || PAIRS.contains(&p.to_lowercase().as_str()) {
+            if !is_name(p) || p.contains('.') || REGS.contains(&p.lower().as_str()) || PAIRS.contains(&p.lower().as_str()) {
                 return Err(Error::new(format!("not a parameter name: {p}")));
             }
             if out.iter().any(|q| q.name == p) {
@@ -139,10 +140,10 @@ pub(crate) fn join(text: &str) -> Result<String> {
 /// lower case.
 fn case(text: &str) -> String {
     if let Some(inner) = call_of(text, "upper") {
-        return case(inner).to_uppercase();
+        return case(inner).upper();
     }
     if let Some(inner) = call_of(text, "lower") {
-        return case(inner).to_lowercase();
+        return case(inner).lower();
     }
     text.trim().to_string()
 }
@@ -244,7 +245,7 @@ pub(crate) fn list(text: &str) -> Vec<String> {
 
 /// `text` is a register (`reg`) or a register pair, in any case.
 fn is_reg(text: &str, pairs: bool) -> bool {
-    let t = text.trim().to_lowercase();
+    let t = text.trim().lower();
     if pairs { PAIRS.contains(&t.as_str()) } else { REGS.contains(&t.as_str()) }
 }
 
@@ -287,7 +288,7 @@ pub(crate) fn functions(text: &str, values: &mut impl Values) -> Result<String> 
                 Some(f) if after.starts_with('(') => {
                     let len = group_len(after).ok_or_else(|| Error::new("missing )"))?;
                     let inner = &after[1..len - 1];
-                    out.push_str(&function(f, &name.to_lowercase(), inner, values)?);
+                    out.push_str(&function(f, &name.lower(), inner, values)?);
                     rest = &after[len..];
                     continue;
                 }
@@ -361,7 +362,7 @@ fn cstr(inner: &str, values: &mut impl Values) -> Result<String> {
 /// in them. One that is the end of a longer one is in that one.
 pub(crate) fn pool(strings: &[Vec<u8>]) -> (Vec<u8>, HashMap<Vec<u8>, i64>) {
     let mut order: Vec<&Vec<u8>> = strings.iter().collect();
-    order.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    crate::sort::sort_by_key(&mut order, |s| std::cmp::Reverse(s.len()));
     let (mut bytes, mut placed, mut offsets) = (Vec::new(), Vec::<(i64, &Vec<u8>)>::new(), HashMap::new());
     for s in order {
         let at = match placed.iter().find(|(_, t)| t.ends_with(s)) {

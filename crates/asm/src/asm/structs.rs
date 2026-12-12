@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use super::{Assembler, BSS, CALLERS, DIRECTIVES, Error, Line, NameKind, Result, SymbolKind, check_caller, head, is_name, memory, split_operands, string_bytes, strip_comment};
+use crate::case::Case;
 use crate::expr::Rel;
 use crate::{encode, macros};
 
@@ -50,9 +51,9 @@ impl Assembler {
         if !union && !word.eq_ignore_ascii_case("STRUCT") {
             return Ok(None);
         }
-        let kind = word.to_uppercase();
+        let kind = word.upper();
         let name = label.filter(|l| is_name(l)).ok_or_else(|| Error::new(format!("{kind} needs a name")))?;
-        let upper = name.to_uppercase();
+        let upper = name.upper();
         if encode::is_mnemonic(&upper) || DIRECTIVES.contains(&upper.as_str()) {
             return Err(Error::new(format!("{name} is a mnemonic or a directive")));
         }
@@ -130,7 +131,7 @@ impl Assembler {
             return Err(Error::new(format!("{n} twice in {}", s.name)));
         }
         let (mut pad, mut word_field, mut inner) = (0, false, None);
-        let bytes = match word.to_uppercase().as_str() {
+        let bytes = match word.upper().as_str() {
             "DB" => {
                 let mut bytes = Vec::new();
                 for op in split_operands(ops) {

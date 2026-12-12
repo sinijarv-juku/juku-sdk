@@ -145,7 +145,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
         }
         #[cfg(not(unix))]
         (Ok(_), Ok(_)) => match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-            (Ok(x), Ok(y)) => x.to_string_lossy().to_lowercase() == y.to_string_lossy().to_lowercase(),
+            (Ok(x), Ok(y)) => x.as_os_str().eq_ignore_ascii_case(y.as_os_str()),
             _ => false,
         },
         _ => false,

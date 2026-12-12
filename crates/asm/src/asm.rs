@@ -9,6 +9,7 @@ use std::rc::Rc;
 use crate::expr::{Rel, Val};
 use crate::headers::{PREFIX, header};
 use crate::macros::{self, Macro, Macros, Values};
+use crate::case::Case;
 use crate::{encode, expr, path};
 
 mod index;
@@ -668,7 +669,7 @@ impl Assembler {
                 .filter(|&i| !strings.iter().any(|t| t.len() > strings[i].len() && t.ends_with(&strings[i])))
                 .map(|i| (offsets[&strings[i]], i))
                 .collect();
-            laid.sort();
+            crate::sort::sort(&mut laid);
             for (o, i) in laid {
                 let (s, path, line, _) = cstrs[i].clone();
                 self.here = base + o;
@@ -745,7 +746,7 @@ impl Assembler {
         self.written_at = Some(written);
         let active = conds.iter().all(|c| c.0[0]);
         // An ELSEIF is the IF's, and weighed if the IF around it is taking.
-        let first = strip_comment(&lines[i].raw).split_whitespace().next().unwrap_or("").to_uppercase();
+        let first = strip_comment(&lines[i].raw).split_whitespace().next().unwrap_or("").upper();
         let outer = conds.len() <= 1 || conds[..conds.len() - 1].iter().all(|c| c.0[0]);
         let weighed = active || (first == "ELSEIF" && outer);
         let mut texts = if weighed && !self.texts.is_empty() { self.with_texts(&lines[i]) } else { None };
@@ -759,7 +760,7 @@ impl Assembler {
         let line = texts.as_ref().unwrap_or(&lines[i]);
         let text = strip_comment(&line.raw).trim();
         let raw = line.shown();
-        let word = text.split_whitespace().next().unwrap_or("").to_uppercase();
+        let word = text.split_whitespace().next().unwrap_or("").upper();
         if word == "IF" {
             let taking = active && self.ev(after_chars(text, 2))? != 0;
             conds.push(([taking, taking || !active, false], i));
@@ -884,7 +885,7 @@ impl Assembler {
         let (label, word, rest) = head(strip_comment(&line.raw).trim_end());
         if word.eq_ignore_ascii_case("MACRO") {
             let name = label.filter(|l| is_name(l)).ok_or_else(|| Error::new("MACRO needs a name"))?;
-            let upper = name.to_uppercase();
+            let upper = name.upper();
             if encode::is_mnemonic(&upper) || DIRECTIVES.contains(&upper.as_str()) {
                 return Err(Error::new(format!("{name} is a mnemonic or a directive")));
             }
@@ -1218,7 +1219,7 @@ impl Assembler {
             (None, line.trim())
         };
         let (word, operands) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
-        let mnemonic = word.to_uppercase();
+        let mnemonic = word.upper();
         let operands = operands.trim();
         let ops = split_operands(operands);
 
@@ -1293,7 +1294,7 @@ impl Assembler {
             return self.instance(label, &s, operands, raw);
         }
         // OPT: MOV r, r does nothing, and an expansion leaves it out.
-        let reg = |r: &str| r.len() == 1 && "abcdehl".contains(&r.to_lowercase());
+        let reg = |r: &str| r.len() == 1 && "abcdehl".contains(&r.lower());
         if self.depth > 0 && self.opt && mnemonic == "MOV" && ops.len() == 2 && reg(ops[0]) && ops[0].eq_ignore_ascii_case(ops[1]) {
             self.listing.push(ListLine { addr: Some(self.here), bytes: Vec::new(), raw: raw.to_string(), cycles: None, call: false, dropped: true, depth: self.depth });
             return Ok(());
@@ -1302,7 +1303,7 @@ impl Assembler {
             "" => self.mark(self.here, raw),
             _ if section.is_some() => self.mark(self.here, raw),
             "OPT" => {
-                self.opt = match operands.to_uppercase().as_str() {
+                self.opt = match operands.upper().as_str() {
                     "ON" => true,
                     "OFF" => false,
                     _ => return Err(Error::new("OPT takes ON or OFF")),

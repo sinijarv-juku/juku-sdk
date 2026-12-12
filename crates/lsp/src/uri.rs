@@ -6,6 +6,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use crate::text::Case;
+
 /// The path a `file:` URI names; none for another scheme or a relative one.
 pub fn to_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://").or_else(|| uri.strip_prefix("FILE://"))?;
@@ -70,7 +72,7 @@ pub fn normal(path: &Path) -> PathBuf {
                 let text = p.as_os_str().to_string_lossy();
                 let b = text.as_bytes();
                 if b.len() == 2 && b[1] == b':' {
-                    out.push(text.to_uppercase());
+                    out.push(text.upper());
                 } else {
                     out.push(p.as_os_str());
                 }

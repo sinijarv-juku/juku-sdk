@@ -19,16 +19,27 @@ juku-dis --version
 - `-s` writes source: an `org`, then the instructions, with a label
   (`l0103`) for each word operand that is the address of one of them.
   Without it, a listing of addresses, bytes and instructions.
-- `-i FILE` names addresses by the names an include file defines:
-  `-i rombios.inc` writes `call rb.tto` for `call 0ffd9h`. A name in upper
-  case only is a constant, as the SDK names them (`F_OPEN`), and a
-  struct's fields are offsets, so neither names an address. The SDK's
-  `rombios.inc` and `ekdos.inc` are built in; another file is read from
-  where it is given. `-p` (or `--ports`) names the ports of `in` and
-  `out` as the SDK's `ports.inc` does: `out io.t2_1`. With `-s`, the
-  source includes the files, as the SDK's source does: `rombios.inc` as
-  `rb`, `ekdos.inc` as `dos`, `ports.inc` as `io`, and the others as they
-  are.
+- `-i FILE` names addresses by the names in `FILE`, which is one of these:
+  - The SDK's `rombios.inc` or `ekdos.inc`, built in: `-i rombios.inc`
+    writes `call rb.tto` for `call 0ffd9h`. A name in upper case only is
+    a constant, as the SDK names them (`F_OPEN`), and a struct's fields
+    are offsets, so neither names an address. With `-s`, the source
+    includes the file, as the SDK's source does: `rombios.inc` as `rb`,
+    `ekdos.inc` as `dos`.
+  - The debug information `juku-asm -g` wrote for a program
+    ([asm.md](asm.md), Debug information): its labels, those of its segments too,
+    at the addresses they run at. With `-s`, a label names the
+    instruction it labels (`print:` for `l0121:`), and one the source
+    uses but does not label is defined by an `equ` before the `org`
+    (`print equ 0121h`). Its `equ` names are left out: the debug
+    information does not tell an address from a struct's field.
+
+  Another include file is not read: juku-dis takes the names of the
+  built-in ones as juku-asm defines them when the SDK is built. A value
+  with names from several files takes the first one given.
+- `-p` (or `--ports`) names the ports of `in` and `out` as the SDK's
+  `ports.inc` does: `out io.t2_1`. With `-s`, the source includes it as
+  `io`.
 - Instructions are written as the SDK's source is, in lower case:
   `lxi h, 012bh`. An undocumented opcode is written as its bytes, `db`, with
   what it does in a comment (`; undocumented: jmp 1234h`), and so is an
@@ -62,4 +73,18 @@ $ juku-dis -s -i rombios.inc -r 100-10c hello.bin
         call rb.tto
 ```
 
+With the program's own debug information, `hello.dbg`, the names are the
+program's:
+
+```text
+$ juku-dis -i hello.dbg -i rombios.inc -r 100-10c hello.bin
+0100  21 2B 01  lxi h, greeting
+0103  CD 21 01  call print
+0106  06 31     mvi b, 31h
+0108  78        mov a, b
+0109  CD D9 FF  call rb.tto
+```
+
 It is a command and a library (`juku_dis::disassemble`), in `crates/dis`.
+It does not link the assembler: `build.rs` has juku-asm read the built-in
+include files' names when juku-dis is built.

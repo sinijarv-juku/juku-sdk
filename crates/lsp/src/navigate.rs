@@ -15,7 +15,7 @@ use juku_json::{Value, obj};
 use crate::names::{Def, refers};
 use crate::sizes::SECTIONS;
 use crate::project::Project;
-use crate::text::{self, Word};
+use crate::text::{self, Case, Word};
 use crate::uri;
 
 /// Most symbols a workspace search returns.
@@ -224,7 +224,7 @@ impl<'a> Query<'a> {
         let Some(at) = self.at(params) else { return self.hover_here(params) };
         let code = text::strip_comment(&at.text).to_string();
         let head = crate::edit::head_word(&code) == Some((at.start, at.end));
-        let lower = at.word().to_lowercase();
+        let lower = at.word().lower();
         let section = SECTIONS.iter().position(|s| *s == lower);
         let text = match at.kind {
             Word::Number => number(at.word()),
@@ -389,12 +389,12 @@ impl<'a> Query<'a> {
     /// `workspace/symbol`: the names whose full name has `query` in it,
     /// in any case.
     pub fn workspace_symbols(&mut self, params: &Value) -> Value {
-        let query = params["query"].as_str().unwrap_or("").to_lowercase();
+        let query = params["query"].as_str().unwrap_or("").lower();
         let mut seen = HashSet::new();
         let mut defs: Vec<&Def> = Vec::new();
         for names in self.project.names.values() {
             for d in &names.defs {
-                if d.name.to_lowercase().contains(&query) && seen.insert((&d.name, &d.path, d.line)) {
+                if d.name.lower().contains(&query) && seen.insert((&d.name, &d.path, d.line)) {
                     defs.push(d);
                 }
             }
@@ -463,7 +463,7 @@ pub(crate) fn value_text(d: &Def) -> Option<String> {
 
 /// A number word's value in hex, decimal and binary, and as a character.
 fn number(word: &str) -> Option<String> {
-    let w = word.to_ascii_lowercase();
+    let w = word.lower();
     let (digits, radix) = if let Some(h) = w.strip_suffix('h') {
         (h, 16)
     } else if let Some(b) = w.strip_suffix('b').filter(|b| b.bytes().all(|c| c == b'0' || c == b'1')) {
@@ -484,7 +484,7 @@ fn number(word: &str) -> Option<String> {
 /// What instruction `mn`'s operands are, as words: `r`, `rp`, `n` (RST's),
 /// `byte`, `word`. None for no instruction.
 pub(crate) fn operand_shape(mn: &str) -> Option<Vec<&'static str>> {
-    let mn = mn.to_uppercase();
+    let mn = mn.upper();
     let first = OPS.iter().find(|op| op.documented && op.mnemonic == mn)?;
     let mut shape: Vec<&str> = (0..first.reg_count()).map(|_| if mn == "RST" { "n" } else if first.pairs { "rp" } else { "r" }).collect();
     match first.data {
@@ -502,7 +502,7 @@ pub(crate) const CONDITIONAL: [&str; 16] = ["CNZ", "CZ", "CNC", "CC", "CPO", "CP
 /// the opcode, size and cycles of that instruction, or of its forms, and
 /// what it does.
 fn instruction(word: &str, operands: &str) -> Option<String> {
-    let mn = word.to_uppercase();
+    let mn = word.upper();
     let (text, regs) = instruction_head(word, operands)?;
     let first = OPS.iter().find(|op| op.documented && op.mnemonic == mn)?;
     let what = crate::mnemonics::describe(&mn, regs.as_deref(), first.reg_count(), first.pairs)?;
@@ -512,10 +512,10 @@ fn instruction(word: &str, operands: &str) -> Option<String> {
 /// The first line of `instruction`'s text, and the register operands, if
 /// they are those of one of the mnemonic's forms.
 fn instruction_head(word: &str, operands: &str) -> Option<(String, Option<Vec<&'static str>>)> {
-    let mn = word.to_uppercase();
+    let mn = word.upper();
     let forms: Vec<(usize, &Op)> = OPS.iter().enumerate().filter(|(_, op)| op.documented && op.mnemonic == mn).collect();
     let first = forms.first()?.1;
-    let given: Vec<String> = operands.split(',').map(|o| o.trim().to_uppercase()).filter(|o| !o.is_empty()).collect();
+    let given: Vec<String> = operands.split(',').map(|o| o.trim().upper()).filter(|o| !o.is_empty()).collect();
     let exact = forms.iter().find(|(_, op)| op.operand_count() == given.len() && op.regs[..op.reg_count()].iter().zip(&given).all(|(r, g)| r == g));
     let size = |op: &Op| if op.size() == 1 { "1 byte".to_string() } else { format!("{} bytes", op.size()) };
     let taken = if CONDITIONAL.contains(&mn.as_str()) { ", when taken" } else { "" };
@@ -534,7 +534,7 @@ fn instruction_head(word: &str, operands: &str) -> Option<(String, Option<Vec<&'
         [a, b] => format!("{a} or {b}"),
         _ => format!("{} to {}", cycles[0], cycles[cycles.len() - 1]),
     };
-    let mut shown = word.to_lowercase();
+    let mut shown = word.lower();
     if !shape.is_empty() {
         shown += &format!(" {}", shape.join(", "));
     }

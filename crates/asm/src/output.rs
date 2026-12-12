@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 use crate::asm::{Kind, Program, Span, SymbolKind};
-use crate::path;
+use crate::{path, sort};
 
 impl Program {
     /// The listing: each line's address, its first four bytes and, for an
@@ -65,7 +65,7 @@ impl Program {
     pub fn debug_info(&self, dbg: &Path, image: &Path) -> String {
         let folder = path::absolute(dbg).parent().map(Path::to_path_buf).unwrap_or_default();
         let mut spans: Vec<_> = self.spans.iter().collect();
-        spans.sort_by(|a, b| (a.segment, a.addr, a.len, &*a.path, a.line, a.kind).cmp(&(b.segment, b.addr, b.len, &*b.path, b.line, b.kind)));
+        sort::sort_by(&mut spans, |a, b| (a.segment, a.addr, a.len, &*a.path, a.line, a.kind).cmp(&(b.segment, b.addr, b.len, &*b.path, b.line, b.kind)));
 
         let mut files: Vec<String> = Vec::new();
         let mut file_of: HashMap<&str, i64> = HashMap::new();
@@ -80,7 +80,7 @@ impl Program {
         }
 
         let mut symbols: Vec<_> = self.shown().map(|(name, v)| (v & 0xFFFF, name)).collect();
-        symbols.sort();
+        sort::sort(&mut symbols);
         let equs: Vec<String> = symbols
             .iter()
             .filter(|(_, name)| matches!(self.kinds[*name], SymbolKind::Equ | SymbolKind::Field))

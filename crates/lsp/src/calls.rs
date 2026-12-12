@@ -18,7 +18,7 @@ use juku_json::{Value, obj};
 use crate::edit::head_word;
 use crate::names::{Def, Names, refers};
 use crate::navigate::Query;
-use crate::text::{self, Word};
+use crate::text::{self, Case, Word};
 
 pub(crate) const CALLS: [&str; 9] = ["call", "cnz", "cz", "cnc", "cc", "cpo", "cpe", "cp", "cm"];
 pub(crate) const JUMPS: [&str; 9] = ["jmp", "jnz", "jz", "jnc", "jc", "jpo", "jpe", "jp", "jm"];
@@ -138,7 +138,7 @@ impl<'a> Query<'a> {
                 let text = self.line(&u.path, u.line);
                 let code = text::strip_comment(&text);
                 let Some((hs, he)) = head_word(code) else { continue };
-                let head = code[hs..he].to_lowercase();
+                let head = code[hs..he].lower();
                 let jump = JUMPS.contains(&head.as_str());
                 let word = if target.kind == NameKind::Macro {
                     // A macro's use: its name is the head word.
@@ -196,7 +196,7 @@ impl<'a> Query<'a> {
             }
             let code = text::strip_comment(&text);
             if let Some((s, e)) = head_word(code) {
-                match code[s..e].to_lowercase().as_str() {
+                match code[s..e].lower().as_str() {
                     "macro" | "rept" | "for" => depth += 1,
                     "endm" if depth == 0 => return n,
                     "endm" => depth -= 1,

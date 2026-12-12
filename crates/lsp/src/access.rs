@@ -11,7 +11,7 @@ use crate::calls::{CALLS, JUMPS, Outline};
 use crate::edit::head_word;
 use crate::names::{Def, Names, refers};
 use crate::navigate::Query;
-use crate::text::{self, Word};
+use crate::text::{self, Case, Word};
 
 /// Most routines a kind of use lists; the rest are counted.
 const MOST: usize = 8;
@@ -49,7 +49,7 @@ impl<'a> Query<'a> {
             if !text::words(code).iter().any(|&(k, s, e)| k == Word::Name && s > he && refers(&d.name, &code[s..e])) {
                 continue;
             }
-            let head = code[hs..he].to_lowercase();
+            let head = code[hs..he].lower();
             let is_macro = names.defs.iter().any(|m| m.kind == NameKind::Macro && refers(&m.name, &code[hs..he]));
             let kind = match head.as_str() {
                 "sta" | "shld" => WRITE,

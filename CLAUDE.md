@@ -84,7 +84,10 @@ is based on, or that it should.
   SDK's version.
 - `crates/dis` is `juku-dis`, the disassembler. With `-s` it writes source
   that `juku-asm` assembles back to the same bytes; its tests check that on
-  the asm demos.
+  the asm demos. Its names come from a program's debug information
+  (`juku-json`) and from the built-in include files, whose names its
+  `build.rs` has `juku-asm` read: it does not link the assembler, and must
+  not, for its size (juku-asm is a build and test dependency only).
 
 ```sh
 ./build.sh                    # release build of every command -> target/bin/
@@ -109,6 +112,13 @@ python3 vscode/package.py && code --install-extension target/juku.vsix   # the V
   run --release` and `cargo install` fail for want of `build-std`: use
   `build.sh`. `cargo test` works; `{:?}` prints nothing in a release build,
   so messages use `{}`.
+- **Small binaries.** juku-lsp links the assembler, so its code counts
+  twice. Sort with `juku_asm::sort`, not std's sort
+  (built anew for each type: its copies were a tenth of the assembler),
+  and change case with `juku_asm::case::Case` (`upper()`, `lower()`,
+  ASCII), not `to_uppercase`/`to_lowercase` (Unicode tables) or
+  `to_ascii_*` (inlined at each use). Measure a change's size: `size -m`
+  on the unstripped binary in `target/cargo/<target>/release/`.
 - **Independent.** Nothing here reads or builds anything outside this
   repository; each crate's tests use its own files only.
 - **The demos' outputs are the test** (`crates/asm/tests/demos/`). Each

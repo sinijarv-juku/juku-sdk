@@ -10,7 +10,7 @@ use crate::calls::JUMPS;
 use crate::edit::head_word;
 use crate::names::{Def, Names, refers};
 use crate::navigate::{At, CONDITIONAL, Query, hex_digits};
-use crate::text::{self, Word};
+use crate::text::{self, Case, Word};
 
 /// Most lines of an expansion a hover shows.
 const MOST_LINES: usize = 20;
@@ -154,7 +154,7 @@ impl<'a> Query<'a> {
                 let head = self.head(&p.path, p.line);
                 timed = true;
                 most += c;
-                least += if CONDITIONAL.contains(&head.to_uppercase().as_str()) { c - NOT_TAKEN } else { c };
+                least += if CONDITIONAL.contains(&head.upper().as_str()) { c - NOT_TAKEN } else { c };
                 looped = self.jumps_to(&p.path, p.line, &d.name);
             }
         }
@@ -185,7 +185,7 @@ impl<'a> Query<'a> {
         let text = self.line(path, line);
         let code = text::strip_comment(&text);
         match head_word(code) {
-            Some((hs, he)) if JUMPS.contains(&code[hs..he].to_lowercase().as_str()) => {
+            Some((hs, he)) if JUMPS.contains(&code[hs..he].lower().as_str()) => {
                 text::words(code).iter().any(|&(k, s, e)| k == Word::Name && s > he && refers(name, &code[s..e]))
             }
             _ => false,

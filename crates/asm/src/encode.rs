@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use juku_i8080::{Data, OPS};
 
 use crate::asm::{Assembler, Error, Result};
+use crate::case::Case;
 
 /// The documented opcodes of each mnemonic.
 fn opcodes(mn: &str) -> &'static [u8] {
@@ -47,7 +48,7 @@ pub(crate) fn encode(asm: &mut Assembler, mn: &str, ops: &[&str]) -> Result<(Vec
 
     // The registers: the opcode whose are the ones written.
     let count = shape.reg_count();
-    let regs: Vec<String> = ops[..count].iter().map(|r| r.to_uppercase()).collect();
+    let regs: Vec<String> = ops[..count].iter().map(|r| r.upper()).collect();
     let found = codes.iter().copied().find(|&c| OPS[c as usize].regs[..count].iter().zip(&regs).all(|(a, b)| a == b));
     let Some(code) = found else {
         for (i, reg) in regs.iter().enumerate() {

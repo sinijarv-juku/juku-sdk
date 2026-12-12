@@ -1,64 +1,77 @@
 //! Operand expressions, evaluated by recursive descent.
 
 use crate::asm::{Assembler, CALLERS, Error, Result, SegKind, check_caller, name_len};
+use crate::case::Case;
 
 /// What a value is made of besides numbers: addresses in segments that are
 /// moved when the program runs, which RELOCS must say how to move.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub(crate) struct Rel {
-    /// (segment, high, times): the value moves `times` as far as the
-    /// segment does, in bytes, or with `high` in pages: `high()` of an
-    /// address in a segment moved by pages.
-    pub terms: Vec<(usize, bool, i64)>,
-    /// The segments whose addresses it uses otherwise than adding a number
-    /// to them.
-    pub spoiled: Vec<usize>,
+    /// (segment, use, times): the value moves `times` as far as the
+    /// segment does, in bytes or in pages; or it uses the segment's
+    /// addresses otherwise than adding a number to them (times 0).
+    terms: Vec<(usize, Use, i64)>,
+}
+
+/// How a value has an address in a moved segment.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Use {
+    /// The address, moved in bytes.
+    Bytes,
+    /// `high()` of an address in a segment moved by pages.
+    Pages,
+    /// Used otherwise than adding a number to it: no longer an address.
+    Spoiled,
 }
 
 impl Rel {
     /// An address in segment `seg`.
     pub fn of(seg: usize) -> Rel {
-        Rel { terms: vec![(seg, false, 1)], spoiled: Vec::new() }
+        Rel { terms: vec![(seg, Use::Bytes, 1)] }
     }
 
     /// No address of a moved segment in it.
     pub fn is_plain(&self) -> bool {
-        self.terms.is_empty() && self.spoiled.is_empty()
+        self.terms.is_empty()
     }
 
     /// How many times it moves as far as segment `seg`, in bytes or, with
     /// `high`, in pages.
     pub fn count(&self, seg: usize, high: bool) -> i64 {
-        self.terms.iter().filter(|t| t.0 == seg && t.1 == high).map(|t| t.2).sum()
+        let used = if high { Use::Pages } else { Use::Bytes };
+        self.terms.iter().filter(|t| t.0 == seg && t.1 == used).map(|t| t.2).sum()
+    }
+
+    /// It uses segment `seg`'s addresses otherwise than adding a number to
+    /// them.
+    pub fn spoils(&self, seg: usize) -> bool {
+        self.terms.iter().any(|t| t.0 == seg && t.1 == Use::Spoiled)
+    }
+
+    /// Adds `n` times segment `seg`, used as `used`.
+    fn put(&mut self, seg: usize, used: Use, n: i64) {
+        match self.terms.iter_mut().find(|t| t.0 == seg && t.1 == used) {
+            Some(t) => t.2 += n,
+            None => self.terms.push((seg, used, n)),
+        }
     }
 
     /// This one plus `sign` times `other`.
     fn add(mut self, other: Rel, sign: i64) -> Rel {
-        for (seg, high, n) in other.terms {
-            match self.terms.iter_mut().find(|t| t.0 == seg && t.1 == high) {
-                Some(t) => t.2 += sign * n,
-                None => self.terms.push((seg, high, sign * n)),
-            }
+        for (seg, used, n) in other.terms {
+            self.put(seg, used, sign * n);
         }
-        self.terms.retain(|t| t.2 != 0);
-        self.spoil_with(other.spoiled);
+        self.terms.retain(|t| t.2 != 0 || t.1 == Use::Spoiled);
         self
     }
 
     /// Both, used otherwise than added: no longer addresses.
     fn spoil(self, other: Rel) -> Rel {
-        let mut r = self.add(other, 1);
-        let segs: Vec<usize> = r.terms.drain(..).map(|t| t.0).collect();
-        r.spoil_with(segs);
-        r
-    }
-
-    fn spoil_with(&mut self, segs: Vec<usize>) {
-        for s in segs {
-            if !self.spoiled.contains(&s) {
-                self.spoiled.push(s);
-            }
+        let mut out = Rel::default();
+        for (seg, ..) in self.add(other, 1).terms {
+            out.put(seg, Use::Spoiled, 0);
         }
+        out
     }
 }
 
@@ -165,7 +178,7 @@ fn tokens<'a>(text: &'a str, asm: &Assembler) -> Result<Vec<Token<'a>>> {
 
 /// 123, 0FFh, 1010b or 123d.
 fn number(text: &str) -> Result<i64> {
-    let t = text.to_ascii_uppercase();
+    let t = text.upper();
     let (digits, radix) = if let Some(h) = t.strip_suffix('H') {
         (h, 16)
     } else if let Some(b) = t.strip_suffix('B')
@@ -296,7 +309,7 @@ impl<'a> Expr<'a, '_> {
     fn bound(&mut self, what: usize, name: &str) -> Result<Val> {
         let arg = self.take();
         let closed = self.take() == Some(Token::Op(")"));
-        let f = name.to_lowercase();
+        let f = name.lower();
         let takes = if what == 2 { "a section (code, const, data, bss), a segment, a struct or a struct's field" } else { "a section (code, const, data, bss) or a segment" };
         // A full name after `^` is one CSTR() wrote.
         let used = !matches!(&arg, Some(Token::Name(s)) if s.starts_with(CALLERS));
@@ -326,16 +339,14 @@ impl<'a> Expr<'a, '_> {
     /// segment moved by pages, the high byte moves with it and the low one
     /// does not; of one moved by bytes, neither can be moved.
     fn half(&self, rel: Rel, high: bool) -> Rel {
-        let mut out = Rel { terms: Vec::new(), spoiled: rel.spoiled };
-        let mut spoiled = Vec::new();
-        for (seg, was_high, n) in rel.terms {
-            match self.asm.seg_kind(seg) {
-                SegKind::Page if !was_high && high => out.terms.push((seg, true, n)),
-                SegKind::Page if !was_high => {}
-                _ => spoiled.push(seg),
+        let mut out = Rel::default();
+        for (seg, used, n) in rel.terms {
+            match (used, self.asm.seg_kind(seg)) {
+                (Use::Bytes, SegKind::Page) if high => out.put(seg, Use::Pages, n),
+                (Use::Bytes, SegKind::Page) => {}
+                _ => out.put(seg, Use::Spoiled, 0),
             }
         }
-        out.spoil_with(spoiled);
         out
     }
 

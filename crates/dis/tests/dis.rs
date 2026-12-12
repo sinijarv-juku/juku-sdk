@@ -1,9 +1,10 @@
-//! The disassembler: every opcode, names from the include files, and source
-//! that assembles back to the same bytes.
+//! The disassembler: every opcode, names from the include files and from a
+//! program's debug information, and source that assembles back to the same
+//! bytes.
 
 use std::path::Path;
 
-use juku_dis::{Names, disassemble, hex, include_line, listing, qualified, source};
+use juku_dis::{Names, built_in, definitions, disassemble, hex, include_line, listing, qualified, source};
 
 /// juku-asm's demos, assembled.
 const DEMOS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../asm/tests/demos");
@@ -48,12 +49,8 @@ fn hex_as_the_assembler_reads_it() {
 fn names() {
     let image = [0xCD, 0xD9, 0xFF, 0xD3, 0x15, 0x3A, 0xBB, 0xD4, 0xC3, 0x00, 0x01];
     let mut names = Names::default();
-    for (name, value) in juku_asm::names("rombios.inc", &juku_asm::Options::default()).unwrap() {
-        names.word(value as u16, &qualified("rombios.inc", &name));
-    }
-    for (name, value) in juku_asm::names("ports.inc", &juku_asm::Options::default()).unwrap() {
-        names.port(value as u8, &qualified("ports.inc", &name));
-    }
+    assert!(names.include("rombios.inc") && !names.include("mine.inc"));
+    names.ports();
     let lines = disassemble(&image, 0x100, 0x100, 0x10B, &names, true);
     let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
     assert_eq!(texts, ["call rb.tto", "out io.t2_1", "lda rb.conch", "jmp l0100"]);
@@ -67,6 +64,45 @@ fn names() {
         listing(&lines),
         "0100  CD D9 FF  call rb.tto\n0103  D3 15     out io.t2_1\n0105  3A BB D4  lda rb.conch\n0108  C3 00 01  jmp l0100\n"
     );
+}
+
+/// The names built in are those juku-asm reads in the SDK's include files.
+#[test]
+fn built_in_names() {
+    for file in ["rombios.inc", "ekdos.inc", "ports.inc"] {
+        let want = juku_asm::names(file, &juku_asm::Options::default()).unwrap();
+        let got: Vec<(String, i64)> = built_in(file).unwrap().iter().map(|&(n, v)| (n.to_string(), v)).collect();
+        assert_eq!(got, want, "{file}");
+    }
+    assert!(built_in("macros.inc").is_none());
+}
+
+/// A program's labels from its debug information: the names of the
+/// instructions they label, else defined by `equ`.
+#[test]
+fn debug_info_labels() {
+    let image = std::fs::read(format!("{DEMOS}/hello.bin")).unwrap();
+    let mut names = Names::default();
+    names.debug_info(&std::fs::read_to_string(format!("{DEMOS}/hello.dbg")).unwrap()).unwrap();
+    names.include("rombios.inc");
+    let lines = disassemble(&image, 0x100, 0x100, 0x10C, &names, true);
+    let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(texts, ["lxi h, greeting", "call print", "mvi b, 31h", "mov a, b", "call rb.tto"]);
+    let head = include_line("rombios.inc") + &definitions(&lines, &names);
+    assert_eq!(head, "        include 'rombios.inc' as rb\nprint equ 0121h\ngreeting equ 012bh\n");
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debug_info_labels.asm");
+    std::fs::write(&path, source(&lines, &head)).unwrap();
+    assert_eq!(juku_asm::assemble(&path).unwrap().image, image[..12]);
+
+    // The whole program: its labels label the instructions.
+    let lines = disassemble(&image, 0x100, 0x100, 0x100 + image.len() as u32, &names, true);
+    let labels: Vec<&str> = lines.iter().filter_map(|l| l.label.as_deref()).collect();
+    assert_eq!(labels, ["main.count", "print", "greeting", "newline"]);
+    assert_eq!(definitions(&lines, &names), "");
+    assert_eq!(round_trip("debug_info_labels", &image, &names, &include_line("rombios.inc")), image);
+
+    assert_eq!(names.debug_info("{}"), Err("not juku-asm's debug information".to_string()));
+    assert_eq!(names.debug_info("labels"), Err("not juku-asm's debug information".to_string()));
 }
 
 #[test]

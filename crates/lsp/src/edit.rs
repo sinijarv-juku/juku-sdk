@@ -11,7 +11,7 @@ use juku_json::{Value, obj};
 
 use crate::names::{Def, Names};
 use crate::navigate::{Query, hex_digits, operand_shape, value_text};
-use crate::text::{self, Word};
+use crate::text::{self, Case, Word};
 use crate::uri;
 
 /// LSP's error for a request that cannot be done as asked.
@@ -85,7 +85,7 @@ fn is_new_name(name: &str) -> bool {
 
 /// `word` is a mnemonic, a directive or a register, in any case.
 fn is_reserved(word: &str) -> bool {
-    let lower = word.to_lowercase();
+    let lower = word.lower();
     OPS.iter().any(|op| op.mnemonic.eq_ignore_ascii_case(word)) || [&DIRECTIVES[..], &REGISTERS[..]].iter().any(|list| list.contains(&lower.as_str()))
 }
 
@@ -93,7 +93,7 @@ fn is_reserved(word: &str) -> bool {
 /// own and no name: a mnemonic, a directive, a register, or a function
 /// called (`size(buf)`).
 pub(crate) fn is_keyword(word: &str, after: &str) -> bool {
-    is_reserved(word) || FUNCTIONS.contains(&word.to_lowercase().as_str()) && after.trim_start().starts_with('(')
+    is_reserved(word) || FUNCTIONS.contains(&word.lower().as_str()) && after.trim_start().starts_with('(')
 }
 
 /// LSP's CompletionItemKind for `d`.
@@ -188,14 +188,14 @@ impl Query<'_> {
             return Vec::<Value>::new().into();
         }
         let upper = prefix.chars().any(|c| c.is_ascii_uppercase()) && !prefix.chars().any(|c| c.is_ascii_lowercase());
-        let case = |w: &str| if upper { w.to_uppercase() } else { w.to_string() };
+        let case = |w: &str| if upper { w.upper() } else { w.to_string() };
         let mut items: BTreeMap<String, (i64, Option<String>)> = BTreeMap::new();
         match role {
             Role::Label => {}
             Role::Head => {
                 for op in OPS.iter().filter(|op| op.documented) {
                     let shape = operand_shape(op.mnemonic).unwrap_or_default().join(", ");
-                    items.insert(case(&op.mnemonic.to_lowercase()), (KEYWORD, Some(shape)));
+                    items.insert(case(&op.mnemonic.lower()), (KEYWORD, Some(shape)));
                 }
                 for d in DIRECTIVES {
                     items.insert(case(d), (KEYWORD, Some("directive".to_string())));
@@ -344,7 +344,7 @@ impl Query<'_> {
             Some(d) => {
                 let def_line = self.line(&d.path, d.line);
                 let code = text::strip_comment(&def_line);
-                let lower = code.to_lowercase();
+                let lower = code.lower();
                 let at = lower.find("macro").map_or(code.len(), |i| i + 5);
                 code[at..].split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect()
             }
@@ -506,7 +506,7 @@ impl Query<'_> {
                 _ => {}
             }
             let head = match role(line, line.len() + 1).0 {
-                Role::Operands(h) => h.to_uppercase(),
+                Role::Operands(h) => h.upper(),
                 _ => continue,
             };
             let closes = |open: &mut Vec<(usize, &str)>, kind: &str| match open.last() {

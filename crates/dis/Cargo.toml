@@ -1,5 +1,7 @@
 # juku-dis, the 8080 disassembler: a command, and a library. Its instructions
-# are juku-i8080's; names come from include files through juku-asm.
+# are juku-i8080's. Names come from the SDK's include files, which juku-asm
+# reads when juku-dis is built (build.rs), and from a program's debug
+# information, juku-json's JSON: juku-dis does not link the assembler.
 # `juku-dis --version` prints the SDK's version.
 
 [package]
@@ -15,5 +17,11 @@ description = "The Intel 8080 disassembler for Juku programs: a listing, or sour
 name = "juku_dis"
 
 [dependencies]
-juku-asm = { path = "../asm" }
 juku-i8080 = { path = "../i8080" }
+juku-json = { path = "../json" }
+
+[build-dependencies]
+juku-asm = { path = "../asm" }
+
+[dev-dependencies]
+juku-asm = { path = "../asm" }

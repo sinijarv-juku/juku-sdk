@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use super::{Assembler, BSS, Error, Line, NameKind, Result, SECTIONS, is_name, split_operands};
+use crate::case::Case;
 use crate::expr::Rel;
 
 /// The program's own segment.
@@ -168,7 +169,7 @@ fn table(seg: &Seg) -> Vec<u8> {
         return bits;
     }
     let mut offsets: Vec<i64> = seg.moved.iter().map(|a| a - start).collect();
-    offsets.sort();
+    crate::sort::sort(&mut offsets);
     offsets.dedup();
     offsets.iter().flat_map(|o| [*o as u8, (*o >> 8) as u8]).collect()
 }
@@ -233,7 +234,7 @@ impl Assembler {
             });
         }
         let mut seen: Vec<&Seg> = self.segs.iter().filter(|s| s.first.is_some()).collect();
-        seen.sort_by_key(|s| s.first.as_ref().map(|f| f.0));
+        crate::sort::sort_by_key(&mut seen, |s| s.first.as_ref().map(|f| f.0));
         let layout: Vec<Laid> = seen.iter().map(|s| s.laid()).collect();
         let tables: HashMap<String, Vec<u8>> = seen.iter().filter(|s| s.kind().moved()).map(|s| (s.name.clone(), table(s))).collect();
         if self.last_pass
@@ -285,7 +286,7 @@ impl Assembler {
         if !is_name(name) || name.contains('.') {
             return Err(Error::new(format!("not a segment's name: {name}")));
         }
-        if SECTIONS.contains(&name.to_uppercase().as_str()) {
+        if SECTIONS.contains(&name.upper().as_str()) {
             return Err(Error::new(format!("{name} is a section's name, not a segment's")));
         }
         let full = self.defining(name);
@@ -329,7 +330,7 @@ impl Assembler {
     /// A segment's kind as SEG writes it: `at address`, `reloc` or
     /// `reloc page`.
     fn segment_kind(&mut self, text: &str) -> Result<SegKind> {
-        let words: Vec<String> = text.split_whitespace().map(str::to_uppercase).collect();
+        let words: Vec<String> = text.split_whitespace().map(|w| w.upper()).collect();
         match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
             ["RELOC"] => Ok(SegKind::Reloc),
             ["RELOC", "PAGE"] => Ok(SegKind::Page),
@@ -489,7 +490,7 @@ impl Assembler {
         };
         let kind = self.segs[s].kind();
         let (n, high) = (rel.count(s, false), rel.count(s, true));
-        let spoiled = rel.spoiled.contains(&s);
+        let spoiled = rel.spoils(s);
         let mark = match (width, kind, n, high) {
             _ if spoiled => Err("otherwise"),
             (_, _, 0, 0) => Ok(None),

@@ -25,6 +25,9 @@ fn ranges_and_order() {
     assert!(source.contains("include 'ports.inc' as io"), "{source}");
     assert_eq!(source, run(&["hello.bin", "-s", "--ports", "-i", "rombios.inc", "-r", "100-10c"]).1);
     assert!(source.contains("include 'rombios.inc' as rb") && source.contains("call rb.tto"), "{source}");
+    let source = run(&["hello.bin", "-s", "-i", "hello.dbg", "-r", "100-106"]).1;
+    assert!(source.contains("print equ 0121h\ngreeting equ 012bh\n") && source.contains("call print"), "{source}");
+    assert!(run(&["hello.bin", "-i", "hello.dbg"]).1.contains("0115  C2 08 01  jnz main.count\n"));
 }
 
 #[test]
@@ -36,4 +39,6 @@ fn errors() {
     assert_eq!(run(&["-r", "10c-100", "hello.bin"]).2, "10c-100: the end is not after the start");
     assert_eq!(run(&["-r", "zz", "hello.bin"]).2, "zz: not an address");
     assert_eq!(run(&["-b", "ffff", "hello.bin"]).2, "hello.bin: 61 bytes do not fit from 0ffffh to the end of memory");
+    assert_eq!(run(&["-i", "hello.asm", "hello.bin"]).2, "hello.asm: not juku-asm's debug information; rombios.inc and ekdos.inc are built in");
+    assert!(run(&["-i", "none.dbg", "hello.bin"]).2.starts_with("none.dbg: "));
 }

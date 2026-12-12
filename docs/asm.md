@@ -783,7 +783,8 @@ main:   pushr b, d, h
 ### Joining text: `{name}`
 
 `{name}` joins a parameter's text to the text around it, to build names.
-`{upper(name)}` and `{lower(name)}` change its case first:
+`{upper(name)}` and `{lower(name)}` change its case first, of the
+letters A to Z (others, such as `ä`, stay as they are):
 
 ```asm
 sfx     macro name              ; sfx jump: the effect sfx_jump

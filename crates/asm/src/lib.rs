@@ -91,12 +91,14 @@
 //! error are there too.
 
 mod asm;
+pub mod case;
 mod encode;
 mod expr;
 mod headers;
 mod macros;
 mod output;
 mod path;
+pub mod sort;
 
 pub use asm::{Assert, Definition, Error, ExpandedLine, Expansion, Include, Index, Layout, NameKind, Options, Placed, Program, Use, assemble, assemble_with, index, names};
 pub use headers::{HEADERS, PREFIX as HEADER_PREFIX, header};
