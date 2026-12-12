@@ -23,10 +23,16 @@ const RESTART_WINDOW_MS = 3 * 60 * 1000;
 const HINTS_DELAY_MS = 400;
 
 // The settings a server takes (docs/lsp.md, Settings): its folder's, which
-// in a window with several folders can be the folder's own.
+// in a window with several folders can be the folder's own. Hovers' line
+// numbers are always links here: VS Code opens them.
 function settings(folder) {
     const c = vscode.workspace.getConfiguration('juku', folder ? folder.uri : undefined);
-    return { mainFiles: c.get('mainFiles', []), includePaths: c.get('includePaths', []), inlayHints: c.get('inlayHints', false) };
+    return {
+        mainFiles: c.get('mainFiles', []),
+        includePaths: c.get('includePaths', []),
+        inlayHints: c.get('inlayHints', false),
+        hoverLinks: true,
+    };
 }
 
 // LSP's values as VS Code's.

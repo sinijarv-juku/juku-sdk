@@ -124,7 +124,8 @@ is answered.
 - **Hover on a variable**: over a label outside code, or an `equ` that
   is loaded or stored, who uses it, by kind of use. Each routine or macro
   that does (as the call hierarchy finds them) is listed with its lines,
-  at most 8 for each kind.
+  at most 8 for each kind. With the setting `hoverLinks`, each line
+  number is a link that opens the file at that line.
   - Written by: `sta` and `shld`. Read by: `lda` and `lhld`.
   - Address taken by: any other instruction or directive, as `lxi h,
     oil` or `dw table`. A load or store through HL after it is not
@@ -207,6 +208,7 @@ The editor gives the settings when it starts the server, as
 | `mainFiles` | The main files, paths absolute or from the first workspace folder. Only these are assembled, with the open files no main file includes. By default, each `.asm` file no other file includes |
 | `includePaths` | The folders `include` and `incbin` look in, as `juku-asm`'s `-I`: absolute or from the first workspace folder |
 | `inlayHints` | `true` to show each line's address and cycles after it. Off by default |
+| `hoverLinks` | `true` to make the line numbers a hover lists links to those lines (`file:` URIs ending in `#L` and the line). Off by default, as the URIs are long in a client that shows the hover as text; the VS Code extension turns it on |
 
 ```json
 { "mainFiles": ["src/game.asm"], "includePaths": ["include"] }

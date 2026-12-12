@@ -21,11 +21,12 @@ use crate::uri;
 /// Most symbols a workspace search returns.
 const MAX_SYMBOLS: usize = 1000;
 
-/// The answers for one request: the project, the position units, and the
-/// files' text as it is read.
+/// The answers for one request: the project, the position units, whether
+/// a hover's line numbers are links, and the files' text as it is read.
 pub struct Query<'a> {
     pub(crate) project: &'a Project,
     pub(crate) utf8: bool,
+    pub(crate) links: bool,
     texts: HashMap<PathBuf, String>,
 }
 
@@ -49,8 +50,8 @@ impl At {
 }
 
 impl<'a> Query<'a> {
-    pub fn new(project: &'a Project, utf8: bool) -> Query<'a> {
-        Query { project, utf8, texts: HashMap::new() }
+    pub fn new(project: &'a Project, utf8: bool, links: bool) -> Query<'a> {
+        Query { project, utf8, links, texts: HashMap::new() }
     }
 
     /// Line `n` of `path`, from 0.

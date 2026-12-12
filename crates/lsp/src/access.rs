@@ -12,6 +12,7 @@ use crate::edit::head_word;
 use crate::names::{Def, Names, refers};
 use crate::navigate::Query;
 use crate::text::{self, Case, Word};
+use crate::uri;
 
 /// Most routines a kind of use lists; the rest are counted.
 const MOST: usize = 8;
@@ -80,7 +81,7 @@ impl<'a> Query<'a> {
         }
         let mut out = Vec::new();
         for (kind, users) in kinds.iter().enumerate().filter(|(_, u)| !u.is_empty()) {
-            let mut listed: Vec<String> = users.iter().take(MOST).map(|(who, path, lines)| place(who, path, lines)).collect();
+            let mut listed: Vec<String> = users.iter().take(MOST).map(|(who, path, lines)| place(who, path, lines, self.links)).collect();
             if users.len() > MOST {
                 listed.push(format!("and {} more", users.len() - MOST));
             }
@@ -99,9 +100,14 @@ impl<'a> Query<'a> {
     }
 }
 
-/// A user and its lines: `` `set_lamp` (fx.asm:80, 84) ``, lines from 1.
-fn place(who: &str, path: &Path, lines: &[usize]) -> String {
+/// A user and its lines, from 1: `` `set_lamp` (fx.asm:80, 84) ``. With
+/// `links`, each line is a link to it: `fx.asm:[80](file:///…/fx.asm#L80)`.
+fn place(who: &str, path: &Path, lines: &[usize], links: bool) -> String {
     let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-    let lines: Vec<String> = lines.iter().map(|l| (l + 1).to_string()).collect();
+    let uri = if links { uri::from_path(path) } else { String::new() };
+    let lines: Vec<String> = lines
+        .iter()
+        .map(|l| if links { format!("[{n}]({uri}#L{n})", n = l + 1) } else { (l + 1).to_string() })
+        .collect();
     format!("`{who}` ({file}:{})", lines.join(", "))
 }

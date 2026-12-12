@@ -36,6 +36,8 @@ pub struct Server {
     nested_symbols: bool,
     /// The setting `inlayHints`: each line's address and cycles.
     inlay_hints: bool,
+    /// The setting `hoverLinks`: a hover's line numbers as links.
+    hover_links: bool,
     project: Project,
 }
 
@@ -47,7 +49,7 @@ impl Default for Server {
 
 impl Server {
     pub fn new() -> Server {
-        Server { state: State::Starting, exit: None, utf8: false, nested_symbols: false, inlay_hints: false, project: Project::default() }
+        Server { state: State::Starting, exit: None, utf8: false, nested_symbols: false, inlay_hints: false, hover_links: false, project: Project::default() }
     }
 
     /// The exit code, once the client has said `exit`: 0 after a
@@ -126,7 +128,7 @@ impl Server {
 
     /// The answer to a question about the source, `method`, from the names.
     fn query(&self, method: &str, params: &Value) -> Result<Value, (i64, String)> {
-        let mut query = Query::new(&self.project, self.utf8);
+        let mut query = Query::new(&self.project, self.utf8, self.hover_links);
         match method {
             "textDocument/definition" => Ok(query.definition(params)),
             "textDocument/references" => Ok(query.references(params)),
@@ -252,6 +254,7 @@ impl Server {
         };
         self.project.main_files = paths("mainFiles");
         self.inlay_hints = settings["inlayHints"].as_bool() == Some(true);
+        self.hover_links = settings["hoverLinks"].as_bool() == Some(true);
         self.project.include = paths("includePaths");
     }
 

@@ -652,18 +652,20 @@ word:   ds 2
 ";
 
 /// Who reads and writes a variable, in its hover: by kind of use, each
-/// routine with its lines; nothing for code or a constant.
+/// routine with its lines; nothing for code or a constant. With the setting
+/// `hoverLinks`, each line is a link to it.
 #[test]
 fn access_hovers() {
     let dir = workspace("access_hovers", &[("main.asm", ACCESS_MAIN)]);
-    let (mut server, _) = start(&dir, "{}", "null");
-    assert!(server.assemble().is_empty(), "no errors");
     let main = uri(&dir, "main.asm");
-    let mut hover = |line, character| {
-        let (result, _) = ask(&mut server, "textDocument/hover", &at(&main, line, character, ""));
+    let below = |server: &mut Server, line, character| {
+        let (result, _) = ask(server, "textDocument/hover", &at(&main, line, character, ""));
         let value = result["contents"]["value"].as_str().unwrap_or_default().to_string();
         value.split_once("```\n\n").map_or(String::new(), |(_, below)| below.to_string())
     };
+    let (mut server, _) = start(&dir, "{}", "null");
+    assert!(server.assemble().is_empty(), "no errors");
+    let mut hover = |line, character| below(&mut server, line, character);
     assert_eq!(
         hover(17, 1),
         "- Written by: `start` (main.asm:6)\n- Read by: `start` (main.asm:5)\n- Address taken by: `start` (main.asm:7)\n\
@@ -673,6 +675,13 @@ fn access_hovers() {
     assert_eq!(hover(15, 1), "- Read by: `bump` (main.asm:13)", "an equ that is loaded");
     assert_eq!(hover(14, 1), "", "a constant");
     assert_eq!(hover(4, 1), "", "code");
+
+    let (mut server, _) = start(&dir, "{}", r#"{"hoverLinks":true}"#);
+    assert!(server.assemble().is_empty(), "no errors");
+    assert_eq!(
+        below(&mut server, 18, 1),
+        format!("- Written by: `bump` (main.asm:[11]({main}#L11))\n- Read by: `bump` (main.asm:[10]({main}#L10))")
+    );
 }
 
 #[test]
