@@ -20,6 +20,9 @@ it, and the debug type `juku`, which connects to the emulator
 `demos/` has demo programs written with the SDK, raster effects for the
 expansion ROM window ([demos/README.md](demos/README.md)).
 
+[docs/gtr.md](docs/gtr.md) describes the picture files of GTR, a drawing
+program for the Juku, with sample files.
+
 ## Include files
 
 `include/` has the machine's names, defined with `equ`, for any program to
